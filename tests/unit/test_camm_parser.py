@@ -351,3 +351,100 @@ def test_build_and_parse3():
     )
     x = encode_decode_empty_camm_mp4(metadata)
     assert [] == x.points
+
+
+def test_create_camm_trak_preserves_timestamps():
+    """Test that creation_time and modification_time are properly set in camm trak."""
+    from mapillary_tools.mp4 import mp4_sample_parser as sample_parser
+
+    raw_samples = [
+        sample_parser.RawSample(
+            description_idx=1,
+            offset=0,
+            size=16,
+            timedelta=1000,
+            composition_offset=0,
+            is_sync=True,
+        ),
+    ]
+
+    trak = camm_builder.create_camm_trak(
+        raw_samples,
+        media_timescale=1000,
+        creation_time=12345,
+        modification_time=67890,
+    )
+
+    # Find mdhd and tkhd boxes and verify timestamps
+    trak_data = trak["data"]
+    for box in trak_data:
+        if box["type"] == b"mdia":
+            for mdia_child in box["data"]:
+                if mdia_child["type"] == b"mdhd":
+                    assert mdia_child["data"]["creation_time"] == 12345
+                    assert mdia_child["data"]["modification_time"] == 67890
+        if box["type"] == b"tkhd":
+            assert box["data"]["creation_time"] == 12345
+            assert box["data"]["modification_time"] == 67890
+
+
+def test_camm_preserves_mvhd_timestamps():
+    """Test that creation_time and modification_time from source mvhd are preserved."""
+    movie_timescale = 1_000_000
+    expected_creation_time = 3600000000
+    expected_modification_time = 3700000000
+
+    mvhd: cparser.BoxDict = {
+        "type": b"mvhd",
+        "data": {
+            "creation_time": expected_creation_time,
+            "modification_time": expected_modification_time,
+            "timescale": movie_timescale,
+            "duration": int(36000 * movie_timescale),
+        },
+    }
+
+    empty_mp4: T.List[cparser.BoxDict] = [
+        {"type": b"ftyp", "data": b"test"},
+        {"type": b"moov", "data": [mvhd]},
+    ]
+
+    points = [geo.Point(time=0.1, lat=0.01, lon=0.2, alt=None, angle=None)]
+    metadata = types.VideoMetadata(Path(""), filetype=types.FileType.CAMM, points=points)
+
+    src = cparser.MP4WithoutSTBLBuilderConstruct.build_boxlist(empty_mp4)
+    input_camm_info = uploader.VideoUploader.prepare_camm_info(metadata)
+    target_fp = simple_mp4_builder.transform_mp4(
+        io.BytesIO(src), camm_builder.camm_sample_generator2(input_camm_info)
+    )
+
+    # Parse the output and verify timestamps in camm trak
+    target_fp.seek(0)
+    boxes = list(cparser.MP4WithoutSTBLParserConstruct.BoxList.parse_stream(target_fp))
+    moov = next(b for b in boxes if b["type"] == b"moov")
+
+    # Find the camm trak (has hdlr with handler_type camm)
+    camm_trak = None
+    for trak in moov["data"]:
+        if trak["type"] != b"trak":
+            continue
+        for child in trak["data"]:
+            if child["type"] == b"mdia":
+                for mdia_child in child["data"]:
+                    if mdia_child["type"] == b"hdlr":
+                        if mdia_child["data"].get("handler_type") == b"camm":
+                            camm_trak = trak
+                            break
+
+    assert camm_trak is not None, "Could not find camm trak in output"
+
+    # Check tkhd timestamps
+    tkhd = next(b for b in camm_trak["data"] if b["type"] == b"tkhd")
+    assert tkhd["data"]["creation_time"] == expected_creation_time
+    assert tkhd["data"]["modification_time"] == expected_modification_time
+
+    # Check mdhd timestamps
+    mdia = next(b for b in camm_trak["data"] if b["type"] == b"mdia")
+    mdhd = next(b for b in mdia["data"] if b["type"] == b"mdhd")
+    assert mdhd["data"]["creation_time"] == expected_creation_time
+    assert mdhd["data"]["modification_time"] == expected_modification_time
