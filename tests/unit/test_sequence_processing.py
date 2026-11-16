@@ -604,7 +604,7 @@ def test_process_finalize(setup_data):
         {
             "error": {
                 "type": "MapillaryMetadataValidationError",
-                "message": "'image' is not one of ['camm', 'gopro', 'blackvue', 'video']",
+                "message": "'image' is not one of ['camm', 'gopro', 'blackvue', 'video', 'insta360']",
             },
             "filename": str(setup_data.join("test_video.mp4")),
             "filetype": "image",

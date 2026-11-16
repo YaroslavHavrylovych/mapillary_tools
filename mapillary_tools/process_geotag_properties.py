@@ -16,6 +16,7 @@ from tqdm import tqdm
 from . import constants, exceptions, exif_write, types, utils
 from .geotag.factory import give_video_import_path, parse_source_options, process
 from .geotag.options import InterpolationOption, SourceOption, SourceType
+from .insta360 import insta360_recording
 from .serializer.description import (
     DescriptionJSONSerializer,
     validate_and_fail_metadata,
@@ -123,6 +124,7 @@ def process_geotag_properties(
         and not (
             utils.is_image_file(path)
             or utils.is_video_file(path)
+            or utils.is_insta360_video(path)
             or path.suffix.lower() == ".zip"
         )
     ]
@@ -166,7 +168,29 @@ def process_geotag_properties(
 
     metadata_or_errors = process(image_paths + video_paths, options, filetypes)
 
+    if _is_insta360_wanted(filetypes):
+        insta360_paths = utils.find_insta360_videos(
+            import_paths, skip_subfolders=skip_subfolders
+        )
+        metadata_or_errors += insta360_recording.describe_recordings(insta360_paths)
+
     return metadata_or_errors + unsupported_metadatas
+
+
+def _is_insta360_wanted(filetypes: set[types.FileType] | None) -> bool:
+    """
+    Whether --filetypes asks for Insta360 .insv files, which are videos
+
+    >>> _is_insta360_wanted(None)
+    True
+    >>> _is_insta360_wanted({types.FileType.VIDEO})
+    True
+    >>> _is_insta360_wanted({types.FileType.IMAGE, types.FileType.GOPRO})
+    False
+    """
+    return filetypes is None or bool(
+        filetypes & {types.FileType.INSTA360, types.FileType.VIDEO}
+    )
 
 
 def _is_sidecar_file(path: Path) -> bool:
@@ -196,7 +220,7 @@ def _is_sidecar_file(path: Path) -> bool:
 def _describe_unsupported_file(path: Path) -> types.ErrorMetadata:
     """
     The error of a file named for processing that is neither an image nor a
-    video that can be processed. An Insta360 original (.insv) is stitched first
+    video that can be processed
 
     >>> metadata = _describe_unsupported_file(Path("notes.txt"))
     >>> str(metadata.error)
@@ -204,15 +228,10 @@ def _describe_unsupported_file(path: Path) -> types.ErrorMetadata:
     >>> metadata.filetype is None
     True
     """
-    message = "Not a supported image or video"
-    if path.suffix.lower() == ".insv":
-        message += (
-            ". Stitch the Insta360 original with Insta360 Studio first, then"
-            " geotag the stitched video by the original with"
-            """ --video_geotag_source '{"source": "exiftool_runtime", "pattern": "../%g.insv"}'"""
-        )
     return types.describe_error_metadata(
-        exceptions.MapillaryUnsupportedFileError(message), path, filetype=None
+        exceptions.MapillaryUnsupportedFileError("Not a supported image or video"),
+        path,
+        filetype=None,
     )
 
 

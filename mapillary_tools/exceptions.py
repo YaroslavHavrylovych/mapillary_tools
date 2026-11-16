@@ -107,6 +107,20 @@ class MapillaryStationaryVideoError(MapillaryDescriptionError):
     pass
 
 
+class MapillaryInsta360Error(MapillaryDescriptionError):
+    """
+    Insta360 .insv files that cannot be read as a recording, such as the file
+    of the second lens of a recording named without the file of the first lens
+    """
+
+
+class MapillaryUnsupportedInsta360Error(MapillaryInsta360Error):
+    """
+    An Insta360 recording of a camera or a format (resolution, video or
+    timelapse) whose stitching is not supported
+    """
+
+
 class MapillaryProcessWarning(UserWarning):
     """
     Base class for what processing warns of about a file that it still

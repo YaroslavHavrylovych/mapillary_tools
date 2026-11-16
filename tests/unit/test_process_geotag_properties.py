@@ -14,6 +14,8 @@ from mapillary_tools import exceptions, process_geotag_properties as pgp, types
 from mapillary_tools.geotag import factory
 from mapillary_tools.geotag.options import SourceOption, SourceType
 
+from .insta360_fixtures import X3_VIDEO
+
 
 class TestSourcesByFileType:
     """
@@ -140,19 +142,15 @@ class TestNamedUnsupportedFiles:
         assert isinstance(metadata.error, exceptions.MapillaryUnsupportedFileError)
         assert str(metadata.error) == "Not a supported image or video"
 
-    def test_insta360_original_is_told_to_be_stitched(
-        self, monkeypatch, tmp_path: Path
-    ):
-        original = tmp_path / "VID_00_001.insv"
-        original.write_bytes(b"not stitched")
+    def test_insv_file_is_read_as_a_recording(self, monkeypatch, tmp_path: Path):
+        insv = tmp_path / "VID_00_001.insv"
+        insv.write_bytes(b"not an Insta360 recording")
 
-        [metadata] = self._process(monkeypatch, [original])
+        [metadata] = self._process(monkeypatch, [insv])
 
         assert isinstance(metadata, types.ErrorMetadata)
-        message = str(metadata.error)
-        assert message.startswith("Not a supported image or video. ")
-        assert "Insta360 Studio" in message
-        assert '{"source": "exiftool_runtime", "pattern": "../%g.insv"}' in message
+        assert metadata.filetype is types.FileType.INSTA360
+        assert isinstance(metadata.error, exceptions.MapillaryInsta360Error)
 
     def test_named_zip_is_left_to_upload(self, monkeypatch, tmp_path: Path):
         archive = tmp_path / "sequence.zip"
@@ -164,7 +162,6 @@ class TestNamedUnsupportedFiles:
         self, monkeypatch, tmp_path: Path
     ):
         (tmp_path / "notes.txt").write_bytes(b"not an image")
-        (tmp_path / "VID_00_001.insv").write_bytes(b"not stitched")
 
         assert self._process(monkeypatch, [tmp_path]) == []
 
@@ -263,15 +260,71 @@ class TestNamedSidecarFiles:
         self, monkeypatch, tmp_path: Path
     ):
         sidecar = tmp_path / "GH010001.THM"
-        original = tmp_path / "VID_00_001.insv"
-        for path in [sidecar, original]:
+        photo = tmp_path / "photo.png"
+        for path in [sidecar, photo]:
             path.write_bytes(b"not an image")
 
-        [metadata], _ = self._process(monkeypatch, [sidecar, original])
+        [metadata], _ = self._process(monkeypatch, [sidecar, photo])
 
         assert isinstance(metadata, types.ErrorMetadata)
-        assert metadata.filename == original
+        assert metadata.filename == photo
         assert isinstance(metadata.error, exceptions.MapillaryUnsupportedFileError)
+
+
+class TestInsta360Recordings:
+    """
+    Insta360 .insv files are described as recordings by their own metadata,
+    not by the geotag sources
+    """
+
+    @staticmethod
+    def _process(
+        monkeypatch,
+        import_paths: list[Path],
+        filetypes: set[types.FileType] | None = None,
+    ) -> list[types.MetadataOrError]:
+        def process(paths, options, filetypes=None):
+            assert not [path for path in paths if path.suffix == ".insv"]
+            return []
+
+        monkeypatch.setattr(pgp, "process", process)
+        return pgp.process_geotag_properties(
+            import_paths,
+            filetypes,
+            geotag_source=[],
+            geotag_source_path=None,
+            video_geotag_source=[],
+        )
+
+    def test_recording_in_a_directory(self, monkeypatch, tmp_path: Path):
+        first, _ = X3_VIDEO.write(tmp_path)
+
+        [metadata] = self._process(monkeypatch, [tmp_path])
+
+        assert isinstance(metadata, types.VideoMetadata)
+        assert metadata.filename == first
+        assert metadata.filetype is types.FileType.INSTA360
+
+    def test_named_recording(self, monkeypatch, tmp_path: Path):
+        paths = X3_VIDEO.write(tmp_path)
+
+        [metadata] = self._process(monkeypatch, paths)
+
+        assert isinstance(metadata, types.VideoMetadata)
+        assert metadata.filename == paths[0]
+
+    @pytest.mark.parametrize(
+        "filetypes, count",
+        [
+            ({types.FileType.INSTA360}, 1),
+            ({types.FileType.VIDEO}, 1),
+            ({types.FileType.IMAGE}, 0),
+            ({types.FileType.GOPRO}, 0),
+        ],
+    )
+    def test_filetypes(self, monkeypatch, tmp_path: Path, filetypes, count):
+        X3_VIDEO.write(tmp_path)
+        assert len(self._process(monkeypatch, [tmp_path], filetypes)) == count
 
 
 class TestVideoImportPath:

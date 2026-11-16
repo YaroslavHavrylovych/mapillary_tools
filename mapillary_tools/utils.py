@@ -72,6 +72,13 @@ def is_video_file(path: Path) -> bool:
     )
 
 
+def is_insta360_video(path: Path) -> bool:
+    """
+    Whether the file is an Insta360 .insv file
+    """
+    return path.suffix.lower() == ".insv"
+
+
 def sanitize_serial(s: str | None) -> str | None:
     """
     Sanitize a serial number by removing all non-alphanumeric characters.
@@ -288,6 +295,24 @@ def find_videos(
             )
         else:
             if is_video_file(path):
+                video_paths.append(path)
+    return list(deduplicate_paths(video_paths))
+
+
+def find_insta360_videos(
+    import_paths: T.Iterable[Path],
+    skip_subfolders: bool = False,
+) -> list[Path]:
+    video_paths: list[Path] = []
+    for path in import_paths:
+        if path.is_dir():
+            video_paths.extend(
+                file
+                for file in iterate_files(path, not skip_subfolders)
+                if is_insta360_video(file)
+            )
+        else:
+            if is_insta360_video(path):
                 video_paths.append(path)
     return list(deduplicate_paths(video_paths))
 

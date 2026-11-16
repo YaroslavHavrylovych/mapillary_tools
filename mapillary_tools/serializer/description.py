@@ -312,6 +312,7 @@ VideoDescriptionFileSchema = _merge_schema(
                     FileType.GOPRO.value,
                     FileType.BLACKVUE.value,
                     FileType.VIDEO.value,
+                    FileType.INSTA360.value,
                 ],
                 "description": "The video file type",
             },

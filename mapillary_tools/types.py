@@ -25,6 +25,7 @@ class FileType(enum.Enum):
     BLACKVUE = "blackvue"
     CAMM = "camm"
     GOPRO = "gopro"
+    INSTA360 = "insta360"
 
 
 NATIVE_VIDEO_FILETYPES = {

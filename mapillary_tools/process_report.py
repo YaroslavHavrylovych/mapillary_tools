@@ -80,7 +80,11 @@ def _is_supported_process_file(path: Path) -> bool:
     # is hidden
     if path.name.startswith("._"):
         return False
-    return utils.is_image_file(path) or utils.is_video_file(path)
+    return (
+        utils.is_image_file(path)
+        or utils.is_video_file(path)
+        or utils.is_insta360_video(path)
+    )
 
 
 def _is_ignored_discovered_file(path: Path, import_root: Path) -> bool:

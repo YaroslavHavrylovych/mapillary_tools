@@ -99,7 +99,8 @@
                         "camm",
                         "gopro",
                         "blackvue",
-                        "video"
+                        "video",
+                        "insta360"
                     ],
                     "description": "The video file type"
                 }

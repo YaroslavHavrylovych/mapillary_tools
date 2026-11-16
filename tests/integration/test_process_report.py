@@ -188,8 +188,8 @@ def test_process_skips_named_sidecars_of_a_camera_folder(tmpdir: py.path.local):
     ]
     for sidecar in sidecars:
         sidecar.write_bytes(b"\x00\x05\x16\x07 not an image")
-    original = folder / "VID_00_001.insv"
-    original.write_bytes(b"not stitched")
+    unsupported = folder / "photo.webp"
+    unsupported.write_bytes(b"not a supported image")
 
     descs, report = _run_process_with_report(sidecars, root)
     assert descs == []
@@ -212,7 +212,7 @@ def test_process_skips_named_sidecars_of_a_camera_folder(tmpdir: py.path.local):
                 "--desc_path",
                 str(desc_path),
                 *(str(sidecar) for sidecar in sidecars),
-                str(original),
+                str(unsupported),
             ],
             command="process",
         )
@@ -220,7 +220,7 @@ def test_process_skips_named_sidecars_of_a_camera_folder(tmpdir: py.path.local):
     assert [
         (desc["filename"], desc["error"]["type"])
         for desc in json.loads(desc_path.read_text(encoding="utf-8"))
-    ] == [(str(original.resolve()), "MapillaryUnsupportedFileError")]
+    ] == [(str(unsupported.resolve()), "MapillaryUnsupportedFileError")]
 
 
 def test_process_skips_named_companion_files_of_other_cameras_and_systems(
