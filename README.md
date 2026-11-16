@@ -89,7 +89,7 @@ mapillary_tools supports JPG/JPEG images (.jpg, .jpeg), with the following EXIF 
 
 ## Video Formats
 
-mapillary_tools supports videos (.mp4, .360) that contain any of the following telemetry structures:
+mapillary_tools supports videos (.mp4, .360, .insv) that contain any of the following telemetry structures:
 
 - [GPMF](https://github.com/gopro/gpmf-parser): mostly GoPro videos
   - [GoPro HERO series](https://gopro.com/en/us/shop/cameras/hero11-black/CHDHX-111-master.html) (from 5 to 13)
@@ -107,6 +107,16 @@ mapillary_tools supports videos (.mp4, .360) that contain any of the following t
 - 70mai dashcams, from the GPS log (`GPSData000001.txt`) that they write beside the videos: keep it in the folder of the
   videos, or a copy of it in each folder of videos, front and rear, and set the camera's clock to local time (see the
   command reference)
+- Insta360 `.insv` files, stitched by Mapillary
+  - [Insta360 X3](https://www.insta360.com/product/insta360-x3): 5.7K video, 8K timelapse
+  - [Insta360 X5](https://www.insta360.com/product/insta360-x5): 8K timelapse
+  - [Insta360 ONE X2](https://www.insta360.com/product/insta360-onex2): 5.7K timelapse
+
+Insta360 `.insv` files are uploaded as the camera wrote them, for Mapillary to stitch them and place their frames
+along the GPS track that the camera recorded. Record with the camera connected to the Insta360 app or a GPS remote,
+so that it records a GPS track, and keep the two files of a recording (`VID_..._00_001.insv` and
+`VID_..._10_001.insv`) together: they are uploaded as one. Other Insta360 cameras and formats are not supported. Do
+not process the `.insv` files together with the videos stitched from them, or both are uploaded.
 
 Other videos can be geotagged from the GPS that [ExifTool](https://exiftool.org/) reads, if it is installed
 (`mapillary_tools install_exiftool` installs it), or from a GPX or NMEA track recorded along with them (see

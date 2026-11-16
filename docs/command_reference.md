@@ -61,13 +61,32 @@ The commands take one or more files or directories.
   (names starting with `.`) are skipped.
 - In a directory, files that are not supported images or videos are left out without a word.
 - A file named on the command line that is not a supported image or video fails with
-  `MapillaryUnsupportedFileError`. For an Insta360 `.insv` original, the error explains how to stitch it first.
+  `MapillaryUnsupportedFileError`.
   Sidecar and companion files (`.gpx`, `.nmea`, `.xml`, `.json`, `.thm`, `.lrv`, `.srt`, `.txt`, `.DS_Store` and
   the like) are skipped with a warning instead, so that `process DCIM/100GOPRO/*` works. Zip files are
   uploaded as they are.
 - Images are JPEG files (`.jpg`, `.jpeg`, `.jpe`; `.tif`, `.tiff`, `.pgm`, `.pnm` and `.36p` are processed as
   images too) with a capture time and a GPS position (or a GPS track to place them on). Videos need GPS
   of their own, or a GPX or NMEA track, or GPS that ExifTool can read. See [Geotag sources](#geotag-sources).
+- Insta360 `.insv` files are read as recordings. See [Insta360 .insv files](#insta360-insv-files).
+
+### Insta360 .insv files
+
+An Insta360 `.insv` recording is uploaded as the camera wrote it, for Mapillary to stitch it and place its frames
+along the GPS track the camera recorded. The geotag sources do not apply: the GPS track of the recording is required.
+
+- A recording is the `.insv` file with the camera metadata and, for cameras that record one file per lens, the file
+  of the second lens next to it: `VID_..._00_001.insv` and `VID_..._10_001.insv`. Both are uploaded, then a
+  bundle manifest that lists them. Naming either file, or the folder, describes the recording once, by the file
+  with the metadata (`filetype` `insta360`).
+- Supported formats: Insta360 X3 5.7K video and 8K timelapse, Insta360 X5 8K timelapse, Insta360 ONE X2 5.7K
+  timelapse. Others fail with `MapillaryUnsupportedInsta360Error`, which names the format found. `upload` reads a
+  recording again and refuses an unsupported one, whatever the description file says.
+- A recording without its second lens file, or a second lens file named without its first, fails with
+  `MapillaryInsta360Error`. One without a GPS track fails with `MapillaryVideoGPSNotFoundError`.
+- `--filetypes insta360` (or `video`) processes only them; `--filetypes image` leaves them out.
+- The X3 logs the GPS track of a timelapse on the clock of the video. `process` turns those times into the times
+  of capture, so that the speed checks hold for timelapses too.
 
 ### The description file
 
@@ -144,7 +163,7 @@ give an `--overwrite_*` option.
 | Option                                 | Default                       | Description                                                                                         |
 | -------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | `--skip_subfolders`                    |                               | Read only the top level of each directory.                                                          |
-| `--filetypes TYPES`                    | all                           | Comma-separated: `image`, `video`, or one type of video (`gopro`, `camm`, `blackvue`). Also `--file_types`. |
+| `--filetypes TYPES`                    | all                           | Comma-separated: `image`, `video`, or one type of video (`gopro`, `camm`, `blackvue`, `insta360`). Also `--file_types`. |
 | `--skip_process_errors`                |                               | Exit 0 when some files fail. They still get an error entry and are not uploaded.                    |
 | `--desc_path PATH`                     | see above                     | Where to write the description file. `-` for STDOUT.                                                |
 | `--process_report_path PATH`           |                               | Write a JSON report of the files found and the unsupported files skipped.                           |
@@ -415,10 +434,11 @@ Gotchas:
 
 - With no profile yet, it asks you to log in. With several profiles, it asks which one, unless you give
   `--user_name`. When it cannot prompt (no terminal, or `MAPILLARY_TOOLS_PROMPT_DISABLED=YES`), it fails instead.
-- Image sequences, videos and zip files already uploaded from this computer are skipped. Files are looked up one
-  by one: a sequence is skipped when all its images were uploaded, also as part of a larger sequence, and a
-  sequence with one image added is uploaded whole again. A video or zip file is recognized by its file alone, even
-  if a video's track changed or the file was renamed. The upload history is kept on this computer only.
+- Image sequences, videos, Insta360 recordings and zip files already uploaded from this computer are skipped. Files
+  are looked up one by one: a sequence is skipped when all its images were uploaded, also as part of a larger
+  sequence, and a sequence with one image added is uploaded whole again. An Insta360 recording is skipped when all
+  its files were uploaded. A video or zip file is recognized by its file alone, even if a video's track changed or
+  the file was renamed. The upload history is kept on this computer only.
   `--dry_run` neither reads nor writes it.
 - To look a file up, `upload` compares its size with the sizes of the files uploaded before. Only when one
   matches does it read the file's fingerprint: 64 KiB from its start, middle and end. Files uploaded with earlier
@@ -444,9 +464,9 @@ Gotchas:
   (exit code 3) only when none of them is found.
 - Uploading a folder of zip files also needs a description file: pass the one of the zipped images with
   `--desc_path`.
-- `--delete_after_upload` deletes each image, video and zip file once Mapillary has confirmed that its upload
-  finished: an image when its whole sequence has, and a video uploaded in pieces when all its pieces have, in the
-  same run. **Files will be automatically deleted after they are uploaded.
+- `--delete_after_upload` deletes each image, video, Insta360 recording and zip file once Mapillary has confirmed
+  that its upload finished: an image when its whole sequence has, a video uploaded in pieces when all its pieces
+  have, in the same run, and all the files of an Insta360 recording. **Files will be automatically deleted after they are uploaded.
   If something goes wrong, the original files cannot be restored.** It keeps the files that fail to process or
   upload, the files skipped as uploaded before (as found in the upload history), and the files that are not
   uploaded themselves, such as GPX tracks and the description file. It deletes nothing with `--dry_run` or
@@ -578,11 +598,11 @@ Gotchas:
 mapillary_tools check_upload_history IMPORT_PATH [IMPORT_PATH ...] [--desc_path PATH]
 ```
 
-Tells whether the processed image sequences, videos and zip files were uploaded from this computer before. Takes
-the same import paths and description file as `upload`, and prints a JSON array with one entry per sequence,
-video or zip file: its file type, sequence UUID, an empty `sequence_md5sum` (no checksum is computed; kept for
-compatibility), file names, `already_uploaded_filenames`, and `already_uploaded`, which is true only when all its
-files are in the history. Files are looked up as `upload` looks them up, so `upload` skips the entries reported
+Tells whether the processed image sequences, videos, Insta360 recordings and zip files were uploaded from this
+computer before. Takes the same import paths and description file as `upload`, and prints a JSON array with one
+entry per sequence, video, Insta360 recording or zip file: its file type, sequence UUID, an empty `sequence_md5sum`
+(no checksum is computed; kept for compatibility), file names (all the files of an Insta360 recording),
+`already_uploaded_filenames`, and `already_uploaded`, which is true only when all its files are in the history. Files are looked up as `upload` looks them up, so `upload` skips the entries reported
 as uploaded. A file is read only when a file of the same size was uploaded, and then only for its fingerprint.
 
 It reads only the local upload history: it needs no login, makes no network requests, and changes nothing but
