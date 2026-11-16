@@ -190,6 +190,24 @@ class MapillaryFileTimeWarning(MapillaryProcessWarning):
         )
 
 
+class MapillaryInsta360StitchedVideoWarning(MapillaryProcessWarning):
+    """
+    An Insta360 recording processed together with a video stitched from it:
+    both would be uploaded, the same capture twice
+    """
+
+    def __init__(self, message: str, insta360_recording: str, stitched_video: str):
+        super().__init__(message)
+        self.insta360_recording = insta360_recording
+        self.stitched_video = stitched_video
+
+    def __reduce__(self):
+        return (
+            self.__class__,
+            (self.args[0], self.insta360_recording, self.stitched_video),
+        )
+
+
 class MapillaryGPXVideoStartUnknownError(MapillaryDescriptionError):
     """
     Nothing says how a GPX track lines up with a video without a GPS clock:

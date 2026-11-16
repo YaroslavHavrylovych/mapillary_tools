@@ -116,7 +116,8 @@ Insta360 `.insv` files are uploaded as the camera wrote them, for Mapillary to s
 along the GPS track that the camera recorded. Record with the camera connected to the Insta360 app or a GPS remote,
 so that it records a GPS track, and keep the two files of a recording (`VID_..._00_001.insv` and
 `VID_..._10_001.insv`) together: they are uploaded as one. Other Insta360 cameras and formats are not supported. Do
-not process the `.insv` files together with the videos stitched from them, or both are uploaded.
+not process the `.insv` files together with the videos stitched from them, or both are uploaded: `process` warns of
+a video named after a recording.
 
 Other videos can be geotagged from the GPS that [ExifTool](https://exiftool.org/) reads, if it is installed
 (`mapillary_tools install_exiftool` installs it), or from a GPX or NMEA track recorded along with them (see

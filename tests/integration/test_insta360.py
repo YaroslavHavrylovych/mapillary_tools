@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from .fixtures import (
     run_process_for_descs,
     run_upload,
     setup_config,
+    setup_data,
     setup_upload,
     USERNAME,
 )
@@ -128,3 +130,31 @@ def test_process_recordings_of_the_file_types(tmpdir: py.path.local):
 
     assert len(run_process_for_descs(["--filetypes=insta360", str(videos)])) == 1
     assert run_process_for_descs(["--filetypes=image", str(videos)]) == []
+
+
+def test_process_report_warns_of_a_stitched_video(
+    tmpdir: py.path.local, setup_data: py.path.local
+):
+    videos = Path(tmpdir.mkdir("videos"))
+    first, _ = X3_VIDEO.write(videos)
+    stitched = videos / "stitched" / "VID_20240101_120000_00_001.mp4"
+    stitched.parent.mkdir()
+    shutil.copy(str(setup_data.join("gopro_data", "max-360mode.mp4")), stitched)
+    report_path = Path(tmpdir.join("report.json"))
+
+    run_process_for_descs(["--process_report_path", str(report_path), str(videos)])
+
+    report = json.loads(report_path.read_text())
+    vars = {
+        "insta360_recording": str(first.resolve()),
+        "stitched_video": str(stitched.resolve()),
+    }
+    assert sorted(
+        (warning["filename"], warning["type"], warning["vars"])
+        for warning in report["warnings"]
+    ) == sorted(
+        [
+            (str(first.resolve()), "MapillaryInsta360StitchedVideoWarning", vars),
+            (str(stitched.resolve()), "MapillaryInsta360StitchedVideoWarning", vars),
+        ]
+    )

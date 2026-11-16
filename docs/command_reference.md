@@ -85,6 +85,10 @@ along the GPS track the camera recorded. The geotag sources do not apply: the GP
 - A recording without its second lens file, or a second lens file named without its first, fails with
   `MapillaryInsta360Error`. One without a GPS track fails with `MapillaryVideoGPSNotFoundError`.
 - `--filetypes insta360` (or `video`) processes only them; `--filetypes image` leaves them out.
+- A recording processed together with a video stitched from it and named after it (`VID_..._00_001.mp4`, maybe
+  with a suffix such as ` (1)`), would be uploaded twice. Both files get a
+  `MapillaryInsta360StitchedVideoWarning`, in the log and the process report, whose `vars` name the
+  `insta360_recording` and the `stitched_video`. Process only one of them.
 - The X3 logs the GPS track of a timelapse on the clock of the video. `process` turns those times into the times
   of capture, so that the speed checks hold for timelapses too.
 
@@ -201,7 +205,8 @@ extension, counted before processing: including those that fail, and those that 
 `skipped_file_count`, `skipped_files` with the name, category, reason code and extension of each unsupported file,
 and `warnings`: one entry for each warning about a file that was still geotagged, with its `filename`, `type`,
 `message` and `vars` (such as the durations of a `MapillaryGPXAlignmentWarning`, the `file_time` and
-`capture_time` of a `MapillaryFileTimeWarning`, or the times of a `MapillaryGPXIgnoredWarning`, see
+`capture_time` of a `MapillaryFileTimeWarning`, the two files of a `MapillaryInsta360StitchedVideoWarning`, or the
+times of a `MapillaryGPXIgnoredWarning`, see
 [Geotag sources](#geotag-sources)). An unsupported file named on the
 command line is always reported. Only `process` and `process_and_upload` list warnings. The report is written before
 processing starts, and again with the warnings once geotagging has run. It holds absolute file names, so treat it

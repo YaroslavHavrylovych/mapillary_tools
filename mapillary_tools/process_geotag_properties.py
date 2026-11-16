@@ -173,6 +173,7 @@ def process_geotag_properties(
             import_paths, skip_subfolders=skip_subfolders
         )
         metadata_or_errors += insta360_recording.describe_recordings(insta360_paths)
+        insta360_recording.warn_of_stitched_videos(metadata_or_errors)
 
     return metadata_or_errors + unsupported_metadatas
 

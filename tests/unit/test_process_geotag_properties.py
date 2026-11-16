@@ -313,6 +313,33 @@ class TestInsta360Recordings:
         assert isinstance(metadata, types.VideoMetadata)
         assert metadata.filename == paths[0]
 
+    def test_recording_and_its_stitched_video(self, monkeypatch, tmp_path: Path):
+        first, _ = X3_VIDEO.write(tmp_path)
+        stitched = tmp_path / "stitched" / "VID_20240101_120000_00_001.mp4"
+
+        def process(paths, options, filetypes=None):
+            return [
+                types.VideoMetadata(
+                    filename=stitched, filetype=types.FileType.CAMM, points=[]
+                )
+            ]
+
+        monkeypatch.setattr(pgp, "process", process)
+        metadatas = pgp.process_geotag_properties(
+            [tmp_path],
+            None,
+            geotag_source=[],
+            geotag_source_path=None,
+            video_geotag_source=[],
+        )
+
+        by_name = {metadata.filename.name: metadata for metadata in metadatas}
+        assert sorted(by_name) == [first.name, stitched.name]
+        for metadata in by_name.values():
+            assert isinstance(metadata, types.VideoMetadata)
+            [warning] = metadata.warnings
+            assert isinstance(warning, exceptions.MapillaryInsta360StitchedVideoWarning)
+
     @pytest.mark.parametrize(
         "filetypes, count",
         [

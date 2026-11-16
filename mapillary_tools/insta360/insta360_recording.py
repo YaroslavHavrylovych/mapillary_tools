@@ -239,6 +239,72 @@ def _describe_recording(recording: Insta360Recording) -> types.VideoMetadata:
     )
 
 
+def is_stitched_from(video: Path, recording: Path) -> bool:
+    """
+    Whether a video is named after an Insta360 recording, maybe with a suffix
+
+    >>> recording = Path("DCIM/VID_20240101_120000_00_001.insv")
+    >>> is_stitched_from(Path("stitched/VID_20240101_120000_00_001.mp4"), recording)
+    True
+    >>> is_stitched_from(Path("VID_20240101_120000_00_001(1).MP4"), recording)
+    True
+    >>> is_stitched_from(Path("VID_20240101_120000_10_001.mp4"), recording)
+    True
+    >>> is_stitched_from(Path("VID_20240101_120000_00_0010.mp4"), recording)
+    False
+    >>> is_stitched_from(Path("VID_20240101_120000_00_002.mp4"), recording)
+    False
+    """
+    names = [recording.stem]
+    second = second_lens_path(recording)
+    if second is not None:
+        names.append(second.stem)
+    stem = video.stem.lower()
+    return any(
+        re.match(re.escape(name.lower()) + r"(?![0-9a-z])", stem) for name in names
+    )
+
+
+def warn_of_stitched_videos(metadatas: T.Sequence[types.MetadataOrError]) -> None:
+    """
+    Warn of each Insta360 recording processed together with a video stitched
+    from it, as both would be uploaded: the warning goes to both files
+    """
+    recordings: list[types.VideoMetadata] = []
+    videos: list[types.VideoMetadata] = []
+    for metadata in metadatas:
+        if isinstance(metadata, types.VideoMetadata):
+            if metadata.filetype is types.FileType.INSTA360:
+                recordings.append(metadata)
+            else:
+                videos.append(metadata)
+
+    for recording in recordings:
+        for video in videos:
+            if not is_stitched_from(video.filename, recording.filename):
+                continue
+            recording_path = str(recording.filename.resolve())
+            video_path = str(video.filename.resolve())
+            for metadata, message in [
+                (
+                    recording,
+                    f"{video.filename.name}, the video stitched from this Insta360 recording, is processed too: upload only one of them, or the same capture is uploaded twice",
+                ),
+                (
+                    video,
+                    f"{recording.filename.name}, the Insta360 recording that this video is stitched from, is processed too: upload only one of them, or the same capture is uploaded twice",
+                ),
+            ]:
+                LOG.warning("%s: %s", metadata.filename, message)
+                metadata.warnings.append(
+                    exceptions.MapillaryInsta360StitchedVideoWarning(
+                        message,
+                        insta360_recording=recording_path,
+                        stitched_video=video_path,
+                    )
+                )
+
+
 def model_name(model: str) -> str:
     """
     The model without the make

@@ -4,6 +4,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import dataclasses
+import pickle
 from pathlib import Path
 
 import pytest
@@ -234,3 +235,69 @@ def test_gps_on_video_clock():
     assert insta360_recording.gps_on_video_clock(fixes(0.0, 0.0), 100.0, 9.0)
     assert not insta360_recording.gps_on_video_clock(fixes(0.0, 0.0), 10.0, 1.0)
     assert not insta360_recording.gps_on_video_clock(fixes(0.0, 0.0, 1), 100.0, 9.0)
+
+
+class TestStitchedVideos:
+    @staticmethod
+    def _video(path: Path) -> types.VideoMetadata:
+        return types.VideoMetadata(
+            filename=path, filetype=types.FileType.GOPRO, points=[]
+        )
+
+    def test_recording_and_its_stitched_video_are_warned_of(self, tmp_path: Path):
+        paths = X3_VIDEO.write(tmp_path)
+        [recording] = insta360_recording.describe_recordings(paths)
+        assert isinstance(recording, types.VideoMetadata)
+        stitched = self._video(tmp_path / "stitched" / "VID_20240101_120000_00_001.mp4")
+        other = self._video(tmp_path / "VID_20240101_120000_00_002.mp4")
+
+        insta360_recording.warn_of_stitched_videos([recording, stitched, other])
+
+        [recording_warning] = recording.warnings
+        [stitched_warning] = stitched.warnings
+        assert other.warnings == []
+        for warning in [recording_warning, stitched_warning]:
+            assert isinstance(warning, exceptions.MapillaryInsta360StitchedVideoWarning)
+            assert warning.insta360_recording == str(paths[0].resolve())
+            assert warning.stitched_video == str(stitched.filename.resolve())
+        assert str(recording_warning).startswith(
+            "VID_20240101_120000_00_001.mp4, the video stitched from this Insta360 recording"
+        )
+        assert str(stitched_warning).startswith(
+            "VID_20240101_120000_00_001.insv, the Insta360 recording"
+        )
+
+    def test_failed_files_are_not_warned_of(self, tmp_path: Path):
+        paths = dataclasses.replace(X3_VIDEO, interval=0.2).write(tmp_path)
+        [recording] = insta360_recording.describe_recordings(paths)
+        assert isinstance(recording, types.ErrorMetadata)
+        stitched = self._video(tmp_path / "VID_20240101_120000_00_001.mp4")
+
+        insta360_recording.warn_of_stitched_videos([recording, stitched])
+
+        assert stitched.warnings == []
+
+    def test_warning_pickles(self):
+        warning = exceptions.MapillaryInsta360StitchedVideoWarning(
+            "message", insta360_recording="a.insv", stitched_video="a.mp4"
+        )
+        unpickled = pickle.loads(pickle.dumps(warning))
+        assert str(unpickled) == "message"
+        assert vars(unpickled) == vars(warning)
+
+
+@pytest.mark.parametrize(
+    "name, stitched",
+    [
+        ("VID_20240101_120000_00_001.mp4", True),
+        ("vid_20240101_120000_00_001 (1).MP4", True),
+        ("VID_20240101_120000_00_001_stitched.mp4", True),
+        ("VID_20240101_120000_10_001.mp4", True),
+        ("VID_20240101_120000_00_0010.mp4", False),
+        ("VID_20240101_120000_00_002.mp4", False),
+        ("VID_20240101_120001_00_001.mp4", False),
+    ],
+)
+def test_is_stitched_from(name: str, stitched: bool):
+    recording = Path("DCIM/Camera01/VID_20240101_120000_00_001.insv")
+    assert insta360_recording.is_stitched_from(Path(name), recording) is stitched
