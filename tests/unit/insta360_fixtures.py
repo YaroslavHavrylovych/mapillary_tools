@@ -35,11 +35,48 @@ def varint(value: int) -> bytes:
             return bytes(out)
 
 
+def _number(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:.6f}"
+
+
+def v3_calibration(lens_type: int, frame: tuple[int, int]) -> tuple[int, str]:
+    """
+    The v3 lens calibration (protobuf field 54) of a camera, as text
+    """
+    width, height = frame
+    values: list[float] = []
+    for cx in (width / 4, width * 3 / 4):
+        values += [2.0, 4300.0, 4300.0, cx, height / 2, 0.1, -0.1, 90.0]
+        values += [0.0, 0.0, 0.0, 0.2, 2.0, -3.5, -0.001, -0.001]
+        values += [width, height, lens_type]
+    return 54, "_".join(["2", *(_number(v) for v in values), "197632"])
+
+
+def v1_calibration(lens_type: int, frame: tuple[int, int]) -> tuple[int, str]:
+    """
+    The v1 lens calibration (protobuf field 5) of a camera, as text
+    """
+    width, height = frame
+    values: list[float] = []
+    for cx in (width / 4, width * 3 / 4):
+        values += [1500.0, cx, height / 2, 0.05, -0.25, 179.5]
+    values += [width, height, lens_type]
+    return 5, "_".join(["2", *(_number(v) for v in values)])
+
+
+CALIBRATIONS = {
+    "Insta360 X3": v3_calibration(71, (11904, 5952)),
+    "Insta360 X5": v3_calibration(113, (10752, 5376)),
+    "Insta360 One2": v1_calibration(2323, (6080, 3040)),
+}
+
+
 def camera_info(
     model: str,
     serial: str = "IAQEB0000000001",
     start_ms: int | None = None,
     offset_state: int | None = None,
+    calibration: tuple[int, str] | None = None,
 ) -> bytes:
     if start_ms is None:
         start_ms = int(START_TIME * 1000)
@@ -51,6 +88,10 @@ def camera_info(
         message += varint(36 << 3) + varint(start_ms)
     if offset_state is not None:
         message += varint(68 << 3) + varint(offset_state)
+    if calibration is not None:
+        field, text = calibration
+        data = text.encode("utf-8")
+        message += varint(field << 3 | 2) + varint(len(data)) + data
     return message
 
 
@@ -175,6 +216,8 @@ class Recording:
     gps: bool = True
     indexed: bool = False
     offset_state: int | None = None
+    calibration: tuple[int, str] | None = None
+    without_calibration: bool = False
 
     @property
     def video_duration(self) -> float:
@@ -193,9 +236,12 @@ class Recording:
         ]
 
     def records(self) -> dict[int, bytes]:
+        calibration = None
+        if not self.without_calibration:
+            calibration = self.calibration or CALIBRATIONS.get(self.model)
         records = {
             insta360_parser.CAMERA_INFO_RECORD: camera_info(
-                self.model, offset_state=self.offset_state
+                self.model, offset_state=self.offset_state, calibration=calibration
             )
         }
         if self.interval is not None:

@@ -179,3 +179,54 @@ def test_parse_gps_skips_invalid_entries():
 
 def test_parse_frame_ticks():
     assert insta360_parser.parse_frame_ticks(frame_ticks([1, 2]) + b"\x00") == [1, 2]
+
+
+# Made-up calibrations in the layouts that an X5 (v3 and v1), an X3 (v3) and a
+# ONE X2 (v1) record
+X5_V3 = "2_2.0_4300.0_4300.0_2700.0_2700.0_0.1_-0.1_90.0_0.0_0.0_0.0_0.17_2.1_-3.4_-0.001_-0.0007_10752_5376_113_2.0_4300.0_4300.0_8050.0_2700.0_0.3_-0.05_89.5_0.0008_0.0002_-0.032_0.17_2.1_-3.3_-0.002_-0.0002_10752_5376_113_197632"
+X5_V1 = "2_2650.0_2700.0_2700.0_0.1_-0.1_90.0_2650.0_8050.0_2700.0_0.3_-0.05_89.5_10752_5376_1137"
+X3_V3 = "2_1.95_4600.0_4600.0_2980.0_2980.0_0.5_-0.5_90.5_0.0_0.0_0.0_0.4_1.2_-3.8_0.0001_0.0002_11904_5952_71_1.95_4600.0_4600.0_8930.0_2980.0_-0.3_-0.5_89.5_-0.0004_-0.0001_-0.027_0.4_1.2_-3.8_0.002_0.0002_11904_5952_71_199424"
+ONE_X2_V1 = "2_1475.0_1520.0_1520.0_0.0_0.0_0.0_1485.0_4560.0_1520.0_0.05_-0.25_179.5_6080_3040_2323"
+
+
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        (
+            {5: X5_V1, 54: X5_V3},
+            insta360_parser.CalibrationFormat(3, 40, 113, (10752, 5376)),
+        ),
+        ({54: X3_V3}, insta360_parser.CalibrationFormat(3, 40, 71, (11904, 5952))),
+        ({5: ONE_X2_V1}, insta360_parser.CalibrationFormat(1, 16, 2323, (6080, 3040))),
+        ({}, None),
+        ({54: X3_V3 + "_0.1"}, insta360_parser.CalibrationFormat(3, 41)),
+        ({54: "3" + X3_V3[1:]}, insta360_parser.CalibrationFormat(3, 40)),
+        (
+            {54: X3_V3.replace("_11904_5952_71_199424", "_11904_5952_72_199424")},
+            insta360_parser.CalibrationFormat(3, 40),
+        ),
+        (
+            {5: ONE_X2_V1.replace("1475.0", "x")},
+            insta360_parser.CalibrationFormat(1, 16),
+        ),
+        (
+            {5: ONE_X2_V1.replace("_2323", "_2323.5")},
+            insta360_parser.CalibrationFormat(1, 16),
+        ),
+    ],
+)
+def test_parse_calibration_format(fields: dict, expected):
+    fields = {field: text.encode() for field, text in fields.items()}
+    assert insta360_parser.parse_calibration_format(fields) == expected
+
+
+def test_extract_calibration_format():
+    records = {
+        insta360_parser.CAMERA_INFO_RECORD: camera_info(
+            "Insta360 X3", calibration=(54, X3_V3)
+        )
+    }
+    metadata = insta360_parser.extract_metadata(io.BytesIO(trailer(records)))
+    assert metadata.calibration == insta360_parser.CalibrationFormat(
+        3, 40, 71, (11904, 5952)
+    )

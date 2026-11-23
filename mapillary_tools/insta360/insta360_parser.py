@@ -32,6 +32,10 @@ _FIELD_SERIAL = 1
 _FIELD_MODEL = 2
 _FIELD_START_MS = 36
 _FIELD_OFFSET_STATE = 68
+_FIELD_CALIBRATION_V1 = 5
+_FIELD_CALIBRATION_V3 = 54
+_V1_VALUES_PER_LENS = 6
+_V3_VALUES_PER_LENS = 19
 
 ProtobufValue = T.Union[int, float, bytes]
 
@@ -56,6 +60,32 @@ class GPSFix:
 
 
 @dataclasses.dataclass(frozen=True)
+class CalibrationFormat:
+    """
+    The layout of the lens calibration that stitching reads
+    """
+
+    version: int
+    size: int
+    lens_type: int | None = None
+    frame_size: tuple[int, int] | None = None
+
+    def describe(self) -> str:
+        """
+        >>> CalibrationFormat(3, 40, 71, (11904, 5952)).describe()
+        'a v3 lens calibration of lens type 71 for 11904x5952'
+        >>> CalibrationFormat(3, 56).describe()
+        'an unreadable v3 lens calibration of 56 values'
+        """
+        if self.lens_type is None or self.frame_size is None:
+            return (
+                f"an unreadable v{self.version} lens calibration of {self.size} values"
+            )
+        width, height = self.frame_size
+        return f"a v{self.version} lens calibration of lens type {self.lens_type} for {width}x{height}"
+
+
+@dataclasses.dataclass(frozen=True)
 class Insta360Metadata:
     model: str
     serial: str | None
@@ -63,6 +93,7 @@ class Insta360Metadata:
     frame_ticks: list[int]
     gps: list[GPSFix]
     offset_state: int = 0
+    calibration: CalibrationFormat | None = None
 
 
 def has_metadata_trailer(path: Path) -> bool:
@@ -279,6 +310,48 @@ def extract_metadata(fp: T.BinaryIO) -> Insta360Metadata:
         frame_ticks=parse_frame_ticks(records.get(FRAME_TIME_RECORD, b"")),
         gps=parse_gps(records.get(GPS_RECORD, b"")),
         offset_state=offset_state if isinstance(offset_state, int) else 0,
+        calibration=parse_calibration_format(fields),
+    )
+
+
+def parse_calibration_format(
+    fields: dict[int, ProtobufValue],
+) -> CalibrationFormat | None:
+    """
+    The format of the lens calibration that stitching reads: v3 if the camera
+    records it, else v1, or None if it records neither
+    """
+    text = _text(fields, _FIELD_CALIBRATION_V3)
+    if text:
+        version = 3
+        size = 1 + 2 * _V3_VALUES_PER_LENS + 1
+        lens_ends = [1 + _V3_VALUES_PER_LENS, 1 + 2 * _V3_VALUES_PER_LENS]
+    else:
+        text = _text(fields, _FIELD_CALIBRATION_V1)
+        if not text:
+            return None
+        version = 1
+        size = 1 + 2 * _V1_VALUES_PER_LENS + 3
+        lens_ends = [size]
+
+    values = text.split("_")
+    unreadable = CalibrationFormat(version, len(values))
+    if values[0] != "2" or len(values) != size:
+        return unreadable
+    try:
+        numbers = [float(value) for value in values]
+    except ValueError:
+        return unreadable
+    tails = {tuple(numbers[end - 3 : end]) for end in lens_ends}
+    if len(tails) != 1:
+        return unreadable
+    [(width, height, lens_type)] = tails
+    if not all(
+        value.is_integer() and 0 < value for value in (width, height, lens_type)
+    ):
+        return unreadable
+    return CalibrationFormat(
+        version, len(values), int(lens_type), (int(width), int(height))
     )
 
 

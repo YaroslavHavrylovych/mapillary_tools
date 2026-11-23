@@ -12,9 +12,12 @@ from mapillary_tools import exceptions, geo, types
 from mapillary_tools.insta360 import insta360_parser, insta360_recording
 
 from .insta360_fixtures import (
+    CALIBRATIONS,
     ONE_X2_TIMELAPSE,
     Recording,
     START_TIME,
+    v1_calibration,
+    v3_calibration,
     X3_TIMELAPSE,
     X3_VIDEO,
     X5_TIMELAPSE,
@@ -332,3 +335,46 @@ def test_unsupported_accessories(tmp_path: Path, recording: Recording, accessory
 def test_verified_accessory_states(tmp_path: Path, recording: Recording):
     paths = recording.write(tmp_path)
     assert insta360_recording.read_recording(paths[0]).paths == tuple(paths)
+
+
+@pytest.mark.parametrize(
+    "recording, found",
+    [
+        (
+            dataclasses.replace(
+                X5_TIMELAPSE, calibration=v3_calibration(115, (10752, 5376))
+            ),
+            "a v3 lens calibration of lens type 115 for 10752x5376",
+        ),
+        (
+            dataclasses.replace(
+                X3_VIDEO, calibration=v1_calibration(2887, (11904, 5952))
+            ),
+            "a v1 lens calibration of lens type 2887 for 11904x5952",
+        ),
+        (
+            dataclasses.replace(
+                ONE_X2_TIMELAPSE, calibration=v3_calibration(2323, (6080, 3040))
+            ),
+            "a v3 lens calibration of lens type 2323 for 6080x3040",
+        ),
+        (
+            dataclasses.replace(
+                X3_TIMELAPSE, calibration=(54, CALIBRATIONS["Insta360 X3"][1] + "_0.1")
+            ),
+            "an unreadable v3 lens calibration of 41 values",
+        ),
+        (
+            dataclasses.replace(X5_TIMELAPSE, without_calibration=True),
+            "no lens calibration",
+        ),
+    ],
+)
+def test_unverified_calibrations(tmp_path: Path, recording: Recording, found: str):
+    paths = recording.write(tmp_path)
+
+    with pytest.raises(exceptions.MapillaryUnsupportedInsta360Error) as exc_info:
+        insta360_recording.read_recording(paths[0])
+
+    message = str(exc_info.value)
+    assert f" with {found} is not supported (verified: " in message

@@ -85,6 +85,10 @@ along the GPS track the camera recorded. The geotag sources do not apply: the GP
 - The camera records which lens accessory it calibrated the lenses for (lens guards, dive cases, ND filters).
   Only recordings without one are supported, and X3 recordings whose lens guard setting is Auto (accessory
   state 6): others fail with `MapillaryUnsupportedInsta360Error`, which names the accessory.
+- The lens calibration that the stitching reads must be the one verified for the camera: its version, number of
+  values, lens type and frame size (X3: v3, lens type 71, 11904x5952; X5: v3, lens type 113, 10752x5376; ONE X2:
+  v1, lens type 2323, 6080x3040). A recording of another firmware or lens fails with
+  `MapillaryUnsupportedInsta360Error`, which names the calibration found and the one verified.
 - A recording without its second lens file, or a second lens file named without its first, fails with
   `MapillaryInsta360Error`. One without a GPS track fails with `MapillaryVideoGPSNotFoundError`.
 - `--filetypes insta360` (or `video`) processes only them; `--filetypes image` leaves them out.

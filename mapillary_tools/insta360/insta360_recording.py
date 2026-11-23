@@ -79,6 +79,12 @@ VERIFIED_OFFSET_STATES: dict[str, frozenset[int]] = {
     "Insta360 One2": frozenset({0}),
 }
 
+VERIFIED_CALIBRATIONS: dict[str, insta360_parser.CalibrationFormat] = {
+    "Insta360 X3": insta360_parser.CalibrationFormat(3, 40, 71, (11904, 5952)),
+    "Insta360 X5": insta360_parser.CalibrationFormat(3, 40, 113, (10752, 5376)),
+    "Insta360 One2": insta360_parser.CalibrationFormat(1, 16, 2323, (6080, 3040)),
+}
+
 _ACCESSORIES = {
     1: "lens guards",
     2: "a dive case",
@@ -208,6 +214,18 @@ def read_recording(path: Path) -> Insta360Recording:
     ):
         raise exceptions.MapillaryUnsupportedInsta360Error(
             f"{recording_format.describe()} recorded with {describe_accessory(metadata.offset_state)} is not supported, as the camera calibrated the lenses for it"
+        )
+
+    expected = VERIFIED_CALIBRATIONS.get(metadata.model)
+    if expected is None or metadata.calibration != expected:
+        found = (
+            metadata.calibration.describe()
+            if metadata.calibration
+            else "no lens calibration"
+        )
+        verified = expected.describe() if expected else "none"
+        raise exceptions.MapillaryUnsupportedInsta360Error(
+            f"{recording_format.describe()} with {found} is not supported (verified: {verified}), as its firmware or lenses differ from those verified"
         )
 
     if len(metadata.gps) < 2:

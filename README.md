@@ -115,9 +115,10 @@ mapillary_tools supports videos (.mp4, .360, .insv) that contain any of the foll
 Insta360 `.insv` files are uploaded as the camera wrote them, for Mapillary to stitch them and place their frames
 along the GPS track that the camera recorded. Record with the camera connected to the Insta360 app or a GPS remote,
 so that it records a GPS track, and keep the two files of a recording (`VID_..._00_001.insv` and
-`VID_..._10_001.insv`) together: they are uploaded as one. Other Insta360 cameras and formats, and recordings made
-with lens guards, a dive case or an ND filter, are not supported. Do not process the `.insv` files together with the
-videos stitched from them, or both are uploaded: `process` warns of a video named after a recording.
+`VID_..._10_001.insv`) together: they are uploaded as one. Other Insta360 cameras and formats, recordings made with
+lens guards, a dive case or an ND filter, and recordings whose lens calibration differs from the one verified for
+the camera are not supported. Do not process the `.insv` files together with the videos stitched from them, or both
+are uploaded: `process` warns of a video named after a recording.
 
 Other videos can be geotagged from the GPS that [ExifTool](https://exiftool.org/) reads, if it is installed
 (`mapillary_tools install_exiftool` installs it), or from a GPX or NMEA track recorded along with them (see
