@@ -301,3 +301,34 @@ class TestStitchedVideos:
 def test_is_stitched_from(name: str, stitched: bool):
     recording = Path("DCIM/Camera01/VID_20240101_120000_00_001.insv")
     assert insta360_recording.is_stitched_from(Path(name), recording) is stitched
+
+
+@pytest.mark.parametrize(
+    "recording, accessory",
+    [
+        (dataclasses.replace(X5_TIMELAPSE, offset_state=5), "the premium lens guards"),
+        (dataclasses.replace(X5_TIMELAPSE, offset_state=6), "accessory state 6"),
+        (dataclasses.replace(X3_VIDEO, offset_state=2), "a dive case"),
+        (dataclasses.replace(ONE_X2_TIMELAPSE, offset_state=7), "an ND16 filter"),
+    ],
+)
+def test_unsupported_accessories(tmp_path: Path, recording: Recording, accessory: str):
+    paths = recording.write(tmp_path)
+
+    with pytest.raises(exceptions.MapillaryUnsupportedInsta360Error) as exc_info:
+        insta360_recording.read_recording(paths[0])
+
+    assert f"recorded with {accessory}" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "recording",
+    [
+        dataclasses.replace(X3_TIMELAPSE, offset_state=6),
+        dataclasses.replace(X3_VIDEO, offset_state=0),
+        dataclasses.replace(X5_TIMELAPSE, offset_state=0),
+    ],
+)
+def test_verified_accessory_states(tmp_path: Path, recording: Recording):
+    paths = recording.write(tmp_path)
+    assert insta360_recording.read_recording(paths[0]).paths == tuple(paths)

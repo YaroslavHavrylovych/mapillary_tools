@@ -36,7 +36,10 @@ def varint(value: int) -> bytes:
 
 
 def camera_info(
-    model: str, serial: str = "IAQEB0000000001", start_ms: int | None = None
+    model: str,
+    serial: str = "IAQEB0000000001",
+    start_ms: int | None = None,
+    offset_state: int | None = None,
 ) -> bytes:
     if start_ms is None:
         start_ms = int(START_TIME * 1000)
@@ -46,6 +49,8 @@ def camera_info(
         message += varint(field << 3 | 2) + varint(len(data)) + data
     if start_ms:
         message += varint(36 << 3) + varint(start_ms)
+    if offset_state is not None:
+        message += varint(68 << 3) + varint(offset_state)
     return message
 
 
@@ -169,6 +174,7 @@ class Recording:
     num_fixes: int = 20
     gps: bool = True
     indexed: bool = False
+    offset_state: int | None = None
 
     @property
     def video_duration(self) -> float:
@@ -187,7 +193,11 @@ class Recording:
         ]
 
     def records(self) -> dict[int, bytes]:
-        records = {insta360_parser.CAMERA_INFO_RECORD: camera_info(self.model)}
+        records = {
+            insta360_parser.CAMERA_INFO_RECORD: camera_info(
+                self.model, offset_state=self.offset_state
+            )
+        }
         if self.interval is not None:
             step = int(self.interval * self.tick_rate)
             records[insta360_parser.FRAME_TIME_RECORD] = frame_ticks(

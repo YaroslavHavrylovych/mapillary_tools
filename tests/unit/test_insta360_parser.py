@@ -60,6 +60,15 @@ def test_extract_metadata_without_optional_records():
     assert metadata.start_time is None
     assert metadata.frame_ticks == []
     assert metadata.gps == []
+    assert metadata.offset_state == 0
+
+
+def test_extract_offset_state():
+    records = {
+        insta360_parser.CAMERA_INFO_RECORD: camera_info("Insta360 X3", offset_state=6)
+    }
+    metadata = insta360_parser.extract_metadata(io.BytesIO(trailer(records)))
+    assert metadata.offset_state == 6
 
 
 def test_no_trailer():

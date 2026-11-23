@@ -73,6 +73,40 @@ SUPPORTED_FORMATS: dict[Insta360Format, str] = {
     Insta360Format("Insta360 One2", 2880, True): "Insta360 ONE X2 5.7K timelapse",
 }
 
+VERIFIED_OFFSET_STATES: dict[str, frozenset[int]] = {
+    "Insta360 X3": frozenset({0, 6}),
+    "Insta360 X5": frozenset({0}),
+    "Insta360 One2": frozenset({0}),
+}
+
+_ACCESSORIES = {
+    1: "lens guards",
+    2: "a dive case",
+    3: "a dive case",
+    4: "the standard lens guards",
+    5: "the premium lens guards",
+    7: "an ND16 filter",
+    8: "an ND32 filter",
+    9: "an ND64 filter",
+    10: "a dive case",
+    11: "a dive case",
+    12: "an ND128 filter",
+    14: "lens guards",
+}
+
+
+def describe_accessory(offset_state: int) -> str:
+    """
+    >>> describe_accessory(5)
+    'the premium lens guards (accessory state 5)'
+    >>> describe_accessory(6)
+    'accessory state 6'
+    """
+    name = _ACCESSORIES.get(offset_state)
+    if name is None:
+        return f"accessory state {offset_state}"
+    return f"{name} (accessory state {offset_state})"
+
 
 @dataclasses.dataclass(frozen=True)
 class Insta360Recording:
@@ -167,6 +201,13 @@ def read_recording(path: Path) -> Insta360Recording:
         supported = ", ".join(SUPPORTED_FORMATS.values())
         raise exceptions.MapillaryUnsupportedInsta360Error(
             f"{recording_format.describe()} is not supported (supported: {supported})"
+        )
+
+    if metadata.offset_state not in VERIFIED_OFFSET_STATES.get(
+        metadata.model, frozenset()
+    ):
+        raise exceptions.MapillaryUnsupportedInsta360Error(
+            f"{recording_format.describe()} recorded with {describe_accessory(metadata.offset_state)} is not supported, as the camera calibrated the lenses for it"
         )
 
     if len(metadata.gps) < 2:

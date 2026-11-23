@@ -82,6 +82,9 @@ along the GPS track the camera recorded. The geotag sources do not apply: the GP
 - Supported formats: Insta360 X3 5.7K video and 8K timelapse, Insta360 X5 8K timelapse, Insta360 ONE X2 5.7K
   timelapse. Others fail with `MapillaryUnsupportedInsta360Error`, which names the format found. `upload` reads a
   recording again and refuses an unsupported one, whatever the description file says.
+- The camera records which lens accessory it calibrated the lenses for (lens guards, dive cases, ND filters).
+  Only recordings without one are supported, and X3 recordings whose lens guard setting is Auto (accessory
+  state 6): others fail with `MapillaryUnsupportedInsta360Error`, which names the accessory.
 - A recording without its second lens file, or a second lens file named without its first, fails with
   `MapillaryInsta360Error`. One without a GPS track fails with `MapillaryVideoGPSNotFoundError`.
 - `--filetypes insta360` (or `video`) processes only them; `--filetypes image` leaves them out.

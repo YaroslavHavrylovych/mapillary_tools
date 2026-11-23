@@ -31,6 +31,7 @@ _GPS_ENTRY = struct.Struct("<QHcdcdcddd")
 _FIELD_SERIAL = 1
 _FIELD_MODEL = 2
 _FIELD_START_MS = 36
+_FIELD_OFFSET_STATE = 68
 
 ProtobufValue = T.Union[int, float, bytes]
 
@@ -61,6 +62,7 @@ class Insta360Metadata:
     start_time: float | None
     frame_ticks: list[int]
     gps: list[GPSFix]
+    offset_state: int = 0
 
 
 def has_metadata_trailer(path: Path) -> bool:
@@ -267,6 +269,7 @@ def extract_metadata(fp: T.BinaryIO) -> Insta360Metadata:
         raise Insta360ParserError("No camera info found in the metadata trailer")
     fields = decode_protobuf(info)
     start_ms = fields.get(_FIELD_START_MS)
+    offset_state = fields.get(_FIELD_OFFSET_STATE)
     return Insta360Metadata(
         model=_text(fields, _FIELD_MODEL),
         serial=_text(fields, _FIELD_SERIAL) or None,
@@ -275,6 +278,7 @@ def extract_metadata(fp: T.BinaryIO) -> Insta360Metadata:
         ),
         frame_ticks=parse_frame_ticks(records.get(FRAME_TIME_RECORD, b"")),
         gps=parse_gps(records.get(GPS_RECORD, b"")),
+        offset_state=offset_state if isinstance(offset_state, int) else 0,
     )
 
 
