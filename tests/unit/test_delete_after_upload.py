@@ -23,12 +23,14 @@ from mapillary_tools import (
     upload_api_v4,
     uploader,
 )
-from mapillary_tools.commands import __main__ as commands
 from mapillary_tools.commands import (
+    __main__ as commands,
     process_and_upload as process_and_upload_command,
     upload as upload_command,
 )
+from mapillary_tools.insta360 import insta360_recording
 
+from .insta360_fixtures import X3_VIDEO
 from .test_upload_video_pieces import _metadata as _pieces_metadata, _write_video
 from .test_uploader import _write_empty_mp4
 
@@ -227,6 +229,26 @@ def test_deletes_videos_and_zip_files_after_their_uploads_finished(
     assert gpx_path.exists()
     assert all(path.exists() for path in zipped_images)
     assert "3 uploaded files deleted" in caplog.text
+
+
+def test_deletes_the_files_of_an_insta360_recording_after_its_upload_finished(
+    tmp_path: Path, server: _Server, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.INFO)
+    paths = X3_VIDEO.write(tmp_path / "insta360")
+    server.watched_paths = list(paths)
+
+    upload.upload(
+        tmp_path / "insta360",
+        USER_ITEMS,
+        num_upload_workers=1,
+        _metadatas_from_process=insta360_recording.describe_recordings(paths),
+        delete_after_upload=True,
+    )
+
+    assert server.existing_at_finish == [list(paths)]
+    assert not any(path.exists() for path in paths)
+    assert "2 uploaded files deleted" in caplog.text
 
 
 def test_keeps_the_images_of_a_sequence_that_failed(

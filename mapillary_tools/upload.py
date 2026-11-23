@@ -321,6 +321,22 @@ def _check_upload_history(
             )
         )
 
+    for video_metadata in sorted(
+        candidates.insta360_metadatas, key=lambda metadata: metadata.filename
+    ):
+        try:
+            filenames = uploader.Insta360Uploader.read_recording_paths(
+                video_metadata.filename
+            )
+        except (uploader.InvalidInsta360RecordingError, OSError) as ex:
+            LOG.warning("Failed to read %s: %s", video_metadata.filename, ex)
+            continue
+        results.append(
+            _history_check_result(
+                types.FileType.INSTA360, None, "", filenames, find_uploaded(filenames)
+            )
+        )
+
     return results
 
 
@@ -409,10 +425,16 @@ def _setup_history(
     sequences = types.group_and_sort_images(image_metadatas)
 
     def uploaded_filenames(payload: uploader.Progress) -> list[Path]:
-        """The images of the sequence, or the video or zip file"""
+        """
+        The images of the sequence, the files of the Insta360 recording, or the
+        video or zip file
+        """
         sequence_uuid = payload.get("sequence_uuid")
         if sequence_uuid is not None:
             return [metadata.filename for metadata in sequences.get(sequence_uuid, [])]
+        recording_paths = payload.get("recording_paths")
+        if recording_paths is not None:
+            return [Path(path) for path in recording_paths]
         import_path = payload.get("import_path")
         assert import_path is not None, f"import_path has to be set for {payload}"
         return [Path(import_path)]
@@ -943,6 +965,7 @@ class _UploadCandidates(T.NamedTuple):
     image_metadatas: list[types.ImageMetadata]
     video_metadatas: list[types.VideoMetadata]
     zip_paths: list[Path]
+    insta360_metadatas: list[types.VideoMetadata]
     # The import paths skipped because they were not found
     missing_import_paths: tuple[Path, ...] = ()
 
@@ -965,6 +988,7 @@ def _find_upload_candidates(
     resolver = utils.PathResolver()
     found_image_paths: set[Path] = set()
     found_video_paths: set[Path] = set()
+    found_insta360_paths: set[Path] = set()
     # Resolved path to the path found, in the order found
     found_zip_paths: dict[Path, Path] = {}
 
@@ -991,18 +1015,24 @@ def _find_upload_candidates(
                 found_image_paths.add(resolver.resolve(path))
             elif utils.is_video_file(path):
                 found_video_paths.add(resolver.resolve(path))
+            elif utils.is_insta360_video(path):
+                found_insta360_paths.add(resolver.resolve(path))
             elif path.suffix.lower() == ".zip":
                 found_zip_paths.setdefault(resolver.resolve(path), path)
             pbar.update(1)
 
     image_metadatas: list[types.ImageMetadata] = []
     video_metadatas: list[types.VideoMetadata] = []
+    insta360_metadatas: list[types.VideoMetadata] = []
     for metadata in metadatas:
         if isinstance(metadata, types.ImageMetadata):
             if resolver.resolve(metadata.filename) in found_image_paths:
                 image_metadatas.append(metadata)
         elif isinstance(metadata, types.VideoMetadata):
-            if resolver.resolve(metadata.filename) in found_video_paths:
+            if metadata.filetype is FileType.INSTA360:
+                if resolver.resolve(metadata.filename) in found_insta360_paths:
+                    insta360_metadatas.append(metadata)
+            elif resolver.resolve(metadata.filename) in found_video_paths:
                 video_metadatas.append(metadata)
 
     zip_paths: list[Path] = []
@@ -1017,7 +1047,11 @@ def _find_upload_candidates(
             continue
         zip_paths.append(zip_path)
     return _UploadCandidates(
-        image_metadatas, video_metadatas, zip_paths, tuple(missing_import_paths)
+        image_metadatas,
+        video_metadatas,
+        zip_paths,
+        insta360_metadatas,
+        tuple(missing_import_paths),
     )
 
 
@@ -1037,6 +1071,11 @@ def _gen_upload_everything(
 
     # Upload zip files
     yield from uploader.ZipUploader.upload_zipfiles(mly_uploader, candidates.zip_paths)
+
+    # Upload Insta360 recordings
+    yield from uploader.Insta360Uploader.upload_recordings(
+        mly_uploader, candidates.insta360_metadatas
+    )
 
 
 def _upload_name(
@@ -1067,9 +1106,12 @@ def _uploaded_file_paths(
 ) -> list[Path]:
     """
     The files of an upload, from its key in _gen_upload_everything: all the
-    images of a sequence (by its UUID), or a video or zip file
+    images of a sequence (by its UUID), the files of an Insta360 recording, or
+    a video or zip file
     """
     if isinstance(key, types.VideoMetadata):
+        if key.filetype is types.FileType.INSTA360:
+            return uploader.Insta360Uploader.read_recording_paths(key.filename)
         return [key.filename]
     elif isinstance(key, Path):
         return [key]

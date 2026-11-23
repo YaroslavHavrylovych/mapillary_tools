@@ -34,6 +34,12 @@ def _video(filename: Path) -> types.VideoMetadata:
     )
 
 
+def _insta360(filename: Path) -> types.VideoMetadata:
+    return types.VideoMetadata(
+        filename=filename, filetype=types.FileType.INSTA360, points=[]
+    )
+
+
 def _find_upload_candidates_by_file_type(
     metadatas: T.Sequence[types.Metadata],
     import_paths: T.Sequence[Path],
@@ -47,6 +53,12 @@ def _find_upload_candidates_by_file_type(
     resolved_videos = {
         p.resolve()
         for p in utils.find_videos(import_paths, skip_subfolders=skip_subfolders)
+    }
+    resolved_insta360_videos = {
+        p.resolve()
+        for p in utils.find_insta360_videos(
+            import_paths, skip_subfolders=skip_subfolders
+        )
     }
     return upload._UploadCandidates(
         [
@@ -66,6 +78,13 @@ def _find_upload_candidates_by_file_type(
             for p in utils.find_zipfiles(import_paths, skip_subfolders=skip_subfolders)
             if not p.name.startswith("._")
         ],
+        [
+            m
+            for m in metadatas
+            if isinstance(m, types.VideoMetadata)
+            and m.filetype is types.FileType.INSTA360
+            and m.filename.resolve() in resolved_insta360_videos
+        ],
     )
 
 
@@ -83,6 +102,8 @@ def capture_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "sub/f.mov",
         "sub/g.zip",
         ".hidden_folder/h.jpg",
+        "VID_00_001.insv",
+        "sub/VID_00_002.insv",
     ]:
         root.joinpath(name).parent.mkdir(parents=True, exist_ok=True)
         root.joinpath(name).touch()
@@ -105,6 +126,9 @@ def _capture_metadatas(root: Path) -> list[types.Metadata]:
         _image(root.parent / "elsewhere.jpg"),
         # A video with an image name is not uploaded as a video
         _video(root / "a.jpg"),
+        _insta360(root / "sub" / "VID_00_002.insv"),
+        _insta360(root / "VID_00_001.insv"),
+        _video(root / "VID_00_001.insv"),
     ]
 
 
@@ -121,6 +145,7 @@ def test_find_upload_candidates(capture_tree: Path, skip_subfolders: bool):
             [metadatas[1], metadatas[3]],
             [metadatas[4]],
             [capture_tree / "d.zip"],
+            [metadatas[10]],
         )
     else:
         # In the order of the metadatas
@@ -128,6 +153,7 @@ def test_find_upload_candidates(capture_tree: Path, skip_subfolders: bool):
             [metadatas[0], metadatas[1], metadatas[3]],
             [metadatas[2], metadatas[4]],
             [capture_tree / "d.zip", capture_tree / "sub" / "g.zip"],
+            [metadatas[9], metadatas[10]],
         )
     assert candidates == _find_upload_candidates_by_file_type(
         metadatas, [capture_tree], skip_subfolders=skip_subfolders
@@ -167,6 +193,7 @@ def test_find_upload_candidates_once_from_overlapping_paths(capture_tree: Path):
         image_metadatas,
         [metadatas[2], metadatas[4]],
         [Path("capture") / "d.zip", Path("capture") / "sub" / "g.zip"],
+        [metadatas[9], metadatas[10]],
     )
     assert candidates == _find_upload_candidates_by_file_type(
         metadatas, import_paths, skip_subfolders=False
@@ -228,7 +255,7 @@ def test_find_upload_candidates_skips_import_paths_not_found(
         capture_tree / "deleted_folder",
     )
     assert candidates == upload._UploadCandidates(
-        [metadatas[3]], [metadatas[4]], [capture_tree / "d.zip"], missing_paths
+        [metadatas[3]], [metadatas[4]], [capture_tree / "d.zip"], [], missing_paths
     )
     found_paths = [p for p in import_paths if p.exists()]
     assert candidates._replace(
@@ -264,7 +291,7 @@ def test_find_upload_candidates_skips_import_files_that_cannot_be_looked_at(
 
     assert normalized_paths == import_paths
     assert candidates == upload._UploadCandidates(
-        [metadatas[3]], [], [], (folder / "e.jpg", folder / "f.mov")
+        [metadatas[3]], [], [], [], (folder / "e.jpg", folder / "f.mov")
     )
 
 
@@ -325,7 +352,7 @@ def test_find_upload_candidates_skips_apple_double_zip(capture_tree: Path):
 
     candidates = upload._find_upload_candidates([], [apple_double], False)
 
-    assert candidates == upload._UploadCandidates([], [], [])
+    assert candidates == upload._UploadCandidates([], [], [], [])
 
 
 def _write_desc_file(path: Path, descs: list) -> str:

@@ -38,6 +38,7 @@ from . import (
     api_v4,
     config,
     constants,
+    exceptions,
     exif_write,
     fingerprint,
     geo,
@@ -50,6 +51,7 @@ from . import (
 )
 from .camm import camm_builder, camm_parser
 from .gpmf import gpmf_parser
+from .insta360 import insta360_recording
 from .mp4 import io_utils, simple_mp4_builder
 from .serializer.description import (
     desc_file_to_exif,
@@ -152,6 +154,10 @@ class SequenceProgress(T.TypedDict, total=False):
     video_piece_idx: int
     video_piece_keys: list[str]
 
+    # The files of an Insta360 recording, the file with the metadata first. It
+    # is only available when uploading Insta360 recordings
+    recording_paths: list[str]
+
 
 class Progress(SequenceProgress, UploaderProgress):
     pass
@@ -188,6 +194,13 @@ class FileReadError(SequenceError):
     """
     The file failed to read while it was uploaded, such as from a drive that
     was removed
+    """
+
+
+class InvalidInsta360RecordingError(SequenceError):
+    """
+    An Insta360 recording that cannot be uploaded, such as one of a format
+    whose stitching is not supported or one whose files are missing
     """
 
 
@@ -593,6 +606,164 @@ def _shift_camm_info(
         gyro=shift(camm_info.gyro),
         magn=shift(camm_info.magn),
     )
+
+
+class Insta360Uploader:
+    """
+    Upload Insta360 recordings as the camera wrote them: every file of a
+    recording, then a bundle manifest that lists them
+    """
+
+    @classmethod
+    def upload_recordings(
+        cls,
+        mly_uploader: Uploader,
+        video_metadatas: T.Sequence[types.VideoMetadata],
+    ) -> T.Generator[tuple[types.VideoMetadata, UploadResult], None, None]:
+        sorted_video_metadatas = sorted(video_metadatas, key=lambda m: m.filename)
+
+        for idx, video_metadata in enumerate(sorted_video_metadatas):
+            try:
+                paths = cls.read_recording_paths(video_metadata.filename)
+            except Exception as ex:
+                yield video_metadata, UploadResult(error=ex)
+                continue
+
+            progress: SequenceProgress = {
+                "total_sequence_count": len(sorted_video_metadatas),
+                "sequence_idx": idx,
+                "file_type": types.FileType.INSTA360.value,
+                "import_path": str(video_metadata.filename),
+                "recording_paths": [str(path) for path in paths],
+                "sequence_md5sum": upload_key(paths),
+            }
+
+            try:
+                cluster_id = cls._upload_recording(
+                    mly_uploader,
+                    paths,
+                    progress=T.cast(T.Dict[str, T.Any], progress),
+                )
+            except Exception as ex:
+                yield video_metadata, UploadResult(error=ex)
+            else:
+                yield video_metadata, UploadResult(result=cluster_id)
+
+    @classmethod
+    def read_recording_paths(cls, metadata_path: Path) -> list[Path]:
+        """
+        The files of the recording whose metadata is in the file at the path,
+        the file with the metadata first
+        """
+        try:
+            recording = insta360_recording.read_recording(metadata_path)
+        except exceptions.MapillaryDescriptionError as ex:
+            raise InvalidInsta360RecordingError(f"{metadata_path.name}: {ex}") from ex
+        return list(recording.paths)
+
+    @classmethod
+    def _upload_recording(
+        cls,
+        mly_uploader: Uploader,
+        paths: T.Sequence[Path],
+        progress: dict[str, T.Any],
+    ) -> str:
+        emitter = mly_uploader.emitter
+
+        progress["entity_size"] = sum(utils.get_file_size(path) for path in paths)
+        progress["offset"] = 0
+        progress["chunk_size"] = mly_uploader.upload_options.chunk_size
+        progress["retries"] = 0
+        progress["begin_offset"] = None
+        # Emitted before the files are read for their session keys, so that a
+        # recording found in the upload history is skipped without reading it
+        emitter.emit("upload_start", progress)
+
+        try:
+            file_handles: list[str] = []
+            uploaded_size = 0
+            for path in paths:
+                file_handles.append(
+                    cls._upload_file(mly_uploader, path, uploaded_size, progress)
+                )
+                uploaded_size += utils.get_file_size(path)
+            manifest_file_handle = cls._upload_manifest(mly_uploader, file_handles)
+        except BaseException as ex:  # Include KeyboardInterrupt
+            emitter.emit("upload_failed", progress)
+            raise ex
+
+        emitter.emit("upload_end", progress)
+
+        return mly_uploader.finish_upload(
+            manifest_file_handle,
+            api_v4.ClusterFileType.MLY_BUNDLE_MANIFEST,
+            progress=progress,
+        )
+
+    @classmethod
+    def _upload_file(
+        cls,
+        mly_uploader: Uploader,
+        path: Path,
+        uploaded_size: int,
+        progress: dict[str, T.Any],
+    ) -> str:
+        """
+        Upload a file of a recording, reporting its progress as that of the
+        recording
+        """
+        emitter = mly_uploader.emitter
+        file_emitter = EventEmitter()
+
+        @file_emitter.on("upload_fetch_offset")
+        def upload_fetch_offset(payload: Progress) -> None:
+            begin_offset = payload.get("begin_offset")
+            if begin_offset:
+                progress["begin_offset"] = uploaded_size + begin_offset
+                progress["offset"] = uploaded_size + payload["offset"]
+                emitter.emit("upload_fetch_offset", progress)
+
+        @file_emitter.on("upload_progress")
+        def upload_progress(payload: Progress) -> None:
+            progress["offset"] = uploaded_size + payload["offset"]
+            progress["chunk_size"] = payload["chunk_size"]
+            progress["retries"] = 0
+            emitter.emit("upload_progress", progress)
+
+        @file_emitter.on("upload_retrying")
+        def upload_retrying(payload: Progress) -> None:
+            progress["retries"] = payload["retries"]
+            emitter.emit("upload_retrying", progress)
+
+        file_uploader = Uploader(mly_uploader.upload_options, emitter=file_emitter)
+        with path.open("rb") as fp:
+            return file_uploader.upload_stream(
+                fp,
+                progress={
+                    "file_type": types.FileType.INSTA360.value,
+                    "import_path": str(path),
+                },
+            )
+
+    @classmethod
+    def _upload_manifest(
+        cls, mly_uploader: Uploader, file_handles: T.Sequence[str]
+    ) -> str:
+        manifest = {
+            "version": "1",
+            "upload_type": "insta360_video",
+            "video_handles": file_handles,
+        }
+        with io.BytesIO() as manifest_fp:
+            manifest_fp.write(
+                json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode(
+                    "utf-8"
+                )
+            )
+            manifest_fp.seek(0, io.SEEK_SET)
+            return Uploader(mly_uploader.upload_options).upload_stream(
+                manifest_fp, session_key=f"{_prefixed_uuid4()}.json"
+            )
 
 
 class ZipUploader:
@@ -1608,6 +1779,7 @@ _SUFFIX_MAP: dict[api_v4.ClusterFileType | types.FileType, str] = {
     types.FileType.CAMM: ".mp4",
     types.FileType.GOPRO: ".mp4",
     types.FileType.VIDEO: ".mp4",
+    types.FileType.INSTA360: ".insv",
 }
 
 
