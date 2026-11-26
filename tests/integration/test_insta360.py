@@ -59,13 +59,20 @@ def test_process_and_upload_recordings(
     videos = Path(tmpdir.mkdir("videos"))
     x3 = X3_VIDEO.write(videos / "x3")
     x5 = X5_TIMELAPSE.write(videos / "x5")
-    dataclasses.replace(X3_VIDEO, interval=0.2).write(videos / "unsupported")
+    untested = dataclasses.replace(X3_VIDEO, interval=0.2).write(videos / "untested")
+    dataclasses.replace(X3_VIDEO, without_calibration=True).write(
+        videos / "unsupported"
+    )
 
     descs = run_process_and_upload_for_descs([str(videos)])
 
     by_folder = {Path(desc["filename"]).parent.name: desc for desc in descs}
-    assert sorted(by_folder) == ["unsupported", "x3", "x5"]
-    for folder, path, model in [("x3", x3[0], "X3"), ("x5", x5[0], "X5")]:
+    assert sorted(by_folder) == ["unsupported", "untested", "x3", "x5"]
+    for folder, path, model in [
+        ("x3", x3[0], "X3"),
+        ("x5", x5[0], "X5"),
+        ("untested", untested[0], "X3"),
+    ]:
         desc = by_folder[folder]
         assert desc["filename"] == str(path.resolve())
         assert desc["filetype"] == "insta360"
@@ -77,7 +84,7 @@ def test_process_and_upload_recordings(
     )
 
     assert _uploaded_recordings(Path(setup_upload)) == sorted(
-        [[_md5(path) for path in x3], [_md5(path) for path in x5]]
+        [[_md5(path) for path in paths] for paths in [x3, x5, untested]]
     )
 
 
@@ -114,7 +121,7 @@ def test_recording_uploaded_once(tmpdir: py.path.local, setup_upload: py.path.lo
 
 def test_process_unsupported_recording_fails(tmpdir: py.path.local):
     videos = Path(tmpdir.mkdir("videos"))
-    dataclasses.replace(X3_VIDEO, interval=0.2).write(videos)
+    dataclasses.replace(X3_VIDEO, without_calibration=True).write(videos)
 
     with pytest.raises(subprocess.CalledProcessError) as exc_info:
         run_command(
@@ -158,3 +165,20 @@ def test_process_report_warns_of_a_stitched_video(
             (str(stitched.resolve()), "MapillaryInsta360StitchedVideoWarning", vars),
         ]
     )
+
+
+def test_process_report_warns_of_an_untested_recording(tmpdir: py.path.local):
+    videos = Path(tmpdir.mkdir("videos"))
+    first, _ = dataclasses.replace(X3_VIDEO, interval=0.2).write(videos)
+    report_path = Path(tmpdir.join("report.json"))
+
+    run_process_for_descs(["--process_report_path", str(report_path), str(videos)])
+
+    [warning] = json.loads(report_path.read_text())["warnings"]
+    assert warning["filename"] == str(first.resolve())
+    assert warning["type"] == "MapillaryInsta360UntestedWarning"
+    assert warning["vars"] == {
+        "recording_format": "Insta360 X3 5.7K timelapse",
+        "format_tested": False,
+        "calibration": None,
+    }

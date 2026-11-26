@@ -34,7 +34,7 @@ from .insta360_fixtures import (
         (ONE_X2_TIMELAPSE, "Insta360 ONE X2 5.7K timelapse"),
     ],
 )
-def test_supported_formats(tmp_path: Path, recording: Recording, name: str):
+def test_verified_formats(tmp_path: Path, recording: Recording, name: str):
     paths = recording.write(tmp_path)
 
     read = insta360_recording.read_recording(paths[0])
@@ -43,6 +43,7 @@ def test_supported_formats(tmp_path: Path, recording: Recording, name: str):
     assert read.format.describe() == name
     assert read.serial == "IAQEB0000000001"
     assert len(read.points) == recording.num_fixes
+    assert read.untested is None
 
 
 @pytest.mark.parametrize(
@@ -51,23 +52,55 @@ def test_supported_formats(tmp_path: Path, recording: Recording, name: str):
         (dataclasses.replace(X3_VIDEO, interval=0.2), "Insta360 X3 5.7K timelapse"),
         (dataclasses.replace(X3_TIMELAPSE, interval=None), "Insta360 X3 8K video"),
         (dataclasses.replace(X5_TIMELAPSE, interval=None), "Insta360 X5 8K video"),
-        (dataclasses.replace(X3_VIDEO, model="Insta360 X4"), "Insta360 X4 5.7K video"),
+        (
+            dataclasses.replace(ONE_X2_TIMELAPSE, interval=None),
+            "Insta360 ONE X2 5.7K video",
+        ),
         (
             dataclasses.replace(X3_VIDEO, lens_size=1920),
             "Insta360 X3 video with 1920x1920 lenses",
         ),
     ],
 )
-def test_unsupported_formats(tmp_path: Path, recording: Recording, name: str):
+def test_untested_formats(tmp_path: Path, recording: Recording, name: str):
     paths = recording.write(tmp_path)
 
-    with pytest.raises(exceptions.MapillaryUnsupportedInsta360Error) as exc_info:
-        insta360_recording.read_recording(paths[0])
+    read = insta360_recording.read_recording(paths[0])
 
-    message = str(exc_info.value)
-    assert message.startswith(f"{name} is not supported")
-    for supported in insta360_recording.SUPPORTED_FORMATS.values():
-        assert supported in message
+    assert read.paths == tuple(paths)
+    assert len(read.points) == recording.num_fixes
+    warning = read.untested
+    assert isinstance(warning, exceptions.MapillaryInsta360UntestedWarning)
+    assert str(warning).startswith(
+        f"{name} is not tested yet with Mapillary's stitching: it is uploaded"
+    )
+    for verified in insta360_recording.VERIFIED_FORMATS:
+        assert verified.describe() in str(warning)
+    assert vars(warning) == {
+        "recording_format": name,
+        "format_tested": False,
+        "calibration": None,
+    }
+
+
+def test_untested_camera(tmp_path: Path):
+    calibration = v6_calibration(120, (11904, 5952))
+    paths = dataclasses.replace(
+        X3_VIDEO, model="Insta360 X6", calibration=calibration
+    ).write(tmp_path)
+
+    warning = insta360_recording.read_recording(paths[0]).untested
+
+    assert isinstance(warning, exceptions.MapillaryInsta360UntestedWarning)
+    found = "a v6 lens calibration of lens type 120 for 11904x5952"
+    assert str(warning).startswith(
+        f"Insta360 X6 5.7K video with {found} is not tested yet"
+    )
+    assert vars(warning) == {
+        "recording_format": "Insta360 X6 5.7K video",
+        "format_tested": False,
+        "calibration": found,
+    }
 
 
 def test_timelapse_logging_gps_on_the_video_clock(tmp_path: Path):
@@ -139,7 +172,7 @@ def test_invalid_metadata(tmp_path: Path):
 
 
 class TestDescribeRecordings:
-    def test_describe_supported_recordings(self, tmp_path: Path):
+    def test_describe_verified_recordings(self, tmp_path: Path):
         x3 = X3_TIMELAPSE.write(tmp_path / "x3")
         x5 = X5_TIMELAPSE.write(tmp_path / "x5")
 
@@ -157,9 +190,20 @@ class TestDescribeRecordings:
             assert metadata.model == model
             assert metadata.filesize == sum(path.stat().st_size for path in paths)
             assert metadata.camera_uuid == "IAQEB0000000001"
+            assert metadata.warnings == []
+
+    def test_untested_recording_is_warned_of(self, tmp_path: Path):
+        paths = dataclasses.replace(X3_VIDEO, interval=0.2).write(tmp_path)
+
+        [metadata] = insta360_recording.describe_recordings(paths)
+
+        assert isinstance(metadata, types.VideoMetadata)
+        [warning] = metadata.warnings
+        assert isinstance(warning, exceptions.MapillaryInsta360UntestedWarning)
+        assert warning.recording_format == "Insta360 X3 5.7K timelapse"
 
     def test_unsupported_recording_is_failed(self, tmp_path: Path):
-        paths = dataclasses.replace(X3_VIDEO, interval=0.2).write(tmp_path)
+        paths = dataclasses.replace(X3_VIDEO, without_calibration=True).write(tmp_path)
 
         [metadata] = insta360_recording.describe_recordings(paths)
 
@@ -272,7 +316,7 @@ class TestStitchedVideos:
         )
 
     def test_failed_files_are_not_warned_of(self, tmp_path: Path):
-        paths = dataclasses.replace(X3_VIDEO, interval=0.2).write(tmp_path)
+        paths = dataclasses.replace(X3_VIDEO, without_calibration=True).write(tmp_path)
         [recording] = insta360_recording.describe_recordings(paths)
         assert isinstance(recording, types.ErrorMetadata)
         stitched = self._video(tmp_path / "VID_20240101_120000_00_001.mp4")
@@ -288,6 +332,18 @@ class TestStitchedVideos:
         unpickled = pickle.loads(pickle.dumps(warning))
         assert str(unpickled) == "message"
         assert vars(unpickled) == vars(warning)
+
+
+def test_untested_warning_pickles():
+    warning = exceptions.MapillaryInsta360UntestedWarning(
+        "message",
+        recording_format="Insta360 X3 5.7K timelapse",
+        format_tested=False,
+        calibration=None,
+    )
+    unpickled = pickle.loads(pickle.dumps(warning))
+    assert str(unpickled) == "message"
+    assert vars(unpickled) == vars(warning)
 
 
 @pytest.mark.parametrize(
@@ -339,14 +395,50 @@ def test_verified_accessory_states(tmp_path: Path, recording: Recording):
 
 
 @pytest.mark.parametrize(
-    "recording, found",
+    "recording, name, found",
     [
         (
             dataclasses.replace(
                 X5_TIMELAPSE, calibration=v3_calibration(115, (10752, 5376))
             ),
+            "Insta360 X5 8K timelapse",
             "a v3 lens calibration of lens type 115 for 10752x5376",
         ),
+        (
+            dataclasses.replace(
+                X5_TIMELAPSE, calibration=v6_calibration(113, (10752, 5376))
+            ),
+            "Insta360 X5 8K timelapse",
+            "a v6 lens calibration of lens type 113 for 10752x5376",
+        ),
+        (
+            dataclasses.replace(
+                ONE_X2_TIMELAPSE, calibration=v3_calibration(2323, (6080, 3040))
+            ),
+            "Insta360 ONE X2 5.7K timelapse",
+            "a v3 lens calibration of lens type 2323 for 6080x3040",
+        ),
+    ],
+)
+def test_untested_calibrations(
+    tmp_path: Path, recording: Recording, name: str, found: str
+):
+    paths = recording.write(tmp_path)
+
+    warning = insta360_recording.read_recording(paths[0]).untested
+
+    assert isinstance(warning, exceptions.MapillaryInsta360UntestedWarning)
+    assert str(warning).startswith(f"{name} with {found} is not tested yet")
+    assert vars(warning) == {
+        "recording_format": name,
+        "format_tested": True,
+        "calibration": found,
+    }
+
+
+@pytest.mark.parametrize(
+    "recording, found",
+    [
         (
             dataclasses.replace(
                 X3_VIDEO, calibration=v1_calibration(2887, (11904, 5952))
@@ -355,21 +447,9 @@ def test_verified_accessory_states(tmp_path: Path, recording: Recording):
         ),
         (
             dataclasses.replace(
-                ONE_X2_TIMELAPSE, calibration=v3_calibration(2323, (6080, 3040))
-            ),
-            "a v3 lens calibration of lens type 2323 for 6080x3040",
-        ),
-        (
-            dataclasses.replace(
                 X3_TIMELAPSE, calibration=(54, CALIBRATIONS["Insta360 X3"][1] + "_0.1")
             ),
             "an unreadable v3 lens calibration of 41 values",
-        ),
-        (
-            dataclasses.replace(
-                X5_TIMELAPSE, calibration=v6_calibration(113, (10752, 5376))
-            ),
-            "a v6 lens calibration of lens type 113 for 10752x5376",
         ),
         (
             dataclasses.replace(X5_TIMELAPSE, without_calibration=True),
@@ -377,11 +457,13 @@ def test_verified_accessory_states(tmp_path: Path, recording: Recording):
         ),
     ],
 )
-def test_unverified_calibrations(tmp_path: Path, recording: Recording, found: str):
+def test_calibrations_that_the_stitching_does_not_read(
+    tmp_path: Path, recording: Recording, found: str
+):
     paths = recording.write(tmp_path)
 
     with pytest.raises(exceptions.MapillaryUnsupportedInsta360Error) as exc_info:
         insta360_recording.read_recording(paths[0])
 
     message = str(exc_info.value)
-    assert f" with {found} is not supported (verified: " in message
+    assert f" with {found} is not supported, as Mapillary's stitching" in message

@@ -144,7 +144,7 @@ def test_unsupported_recording_is_not_uploaded(
     tmp_path: Path, setup_upload: py.path.local
 ):
     upload_dir = Path(setup_upload)
-    paths = dataclasses.replace(X3_VIDEO, interval=0.2).write(tmp_path)
+    paths = dataclasses.replace(X3_VIDEO, without_calibration=True).write(tmp_path)
     metadata = types.VideoMetadata(
         filename=paths[0], filetype=types.FileType.INSTA360, points=[]
     )

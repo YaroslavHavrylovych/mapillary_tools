@@ -116,8 +116,8 @@ class MapillaryInsta360Error(MapillaryDescriptionError):
 
 class MapillaryUnsupportedInsta360Error(MapillaryInsta360Error):
     """
-    An Insta360 recording of a camera or a format (resolution, video or
-    timelapse) whose stitching is not supported
+    An Insta360 recording that Mapillary cannot stitch, such as one whose lens
+    calibration the stitching does not read
     """
 
 
@@ -205,6 +205,32 @@ class MapillaryInsta360StitchedVideoWarning(MapillaryProcessWarning):
         return (
             self.__class__,
             (self.args[0], self.insta360_recording, self.stitched_video),
+        )
+
+
+class MapillaryInsta360UntestedWarning(MapillaryProcessWarning):
+    """
+    An Insta360 recording whose stitching is not tested yet: of a format or
+    with a lens calibration that is not verified. It is uploaded and stitched
+    like the tested recordings
+    """
+
+    def __init__(
+        self,
+        message: str,
+        recording_format: str,
+        format_tested: bool,
+        calibration: str | None,
+    ):
+        super().__init__(message)
+        self.recording_format = recording_format
+        self.format_tested = format_tested
+        self.calibration = calibration
+
+    def __reduce__(self):
+        return (
+            self.__class__,
+            (self.args[0], self.recording_format, self.format_tested, self.calibration),
         )
 
 

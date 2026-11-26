@@ -79,18 +79,25 @@ along the GPS track the camera recorded. The geotag sources do not apply: the GP
   of the second lens next to it: `VID_..._00_001.insv` and `VID_..._10_001.insv`. Both are uploaded, then a
   bundle manifest that lists them. Naming either file, or the folder, describes the recording once, by the file
   with the metadata (`filetype` `insta360`).
-- Supported formats: Insta360 X3 5.7K video and 8K timelapse, Insta360 X5 8K timelapse, Insta360 ONE X2 5.7K
-  timelapse. Others fail with `MapillaryUnsupportedInsta360Error`, which names the format found. `upload` reads a
-  recording again and refuses an unsupported one, whatever the description file says.
+- Tested formats: Insta360 X3 5.7K video and 8K timelapse, Insta360 X5 8K timelapse, Insta360 ONE X2 5.7K
+  timelapse, each with the lens calibration tested for the camera: its version, number of values, lens type and
+  frame size (X3: v3, lens type 71, 11904x5952; X5: v3, lens type 113, 10752x5376; ONE X2: v1, lens type 2323,
+  6080x3040).
+- Recordings of other cameras, formats or lens calibrations are processed and uploaded too, and stitched the same
+  way, with a `MapillaryInsta360UntestedWarning` in the log and the process report: the stitching may be off.
+  Its `vars` name the `recording_format`, say whether that format is tested (`format_tested`), and name the
+  `calibration` if it is not the one tested for the camera (else `null`).
+- The stitching reads the v3 lens calibration (the unified lens model of each lens) if the camera records it,
+  else v6 (the same model with more distortion terms), else v1 with a profile of the lens type, which it has for
+  the ONE X2 lenses only. A recording without a calibration that it reads fails with
+  `MapillaryUnsupportedInsta360Error`, which names the calibration found. `upload` reads a recording again and
+  refuses such a one, whatever the description file says.
 - The camera records which lens accessory it calibrated the lenses for (lens guards, dive cases, ND filters).
   Only recordings without one are supported, and X3 recordings whose lens guard setting is Auto (accessory
   state 6): others fail with `MapillaryUnsupportedInsta360Error`, which names the accessory.
-- The lens calibration that the stitching reads must be the one verified for the camera: its version, number of
-  values, lens type and frame size (X3: v3, lens type 71, 11904x5952; X5: v3, lens type 113, 10752x5376; ONE X2:
-  v1, lens type 2323, 6080x3040). A recording of another firmware or lens fails with
-  `MapillaryUnsupportedInsta360Error`, which names the calibration found and the one verified.
-- A recording without its second lens file, or a second lens file named without its first, fails with
-  `MapillaryInsta360Error`. One without a GPS track fails with `MapillaryVideoGPSNotFoundError`.
+- A recording without its second lens file, such as a recording of one lens, or a second lens file named without
+  its first, fails with `MapillaryInsta360Error`. One without a GPS track fails with
+  `MapillaryVideoGPSNotFoundError`.
 - `--filetypes insta360` (or `video`) processes only them; `--filetypes image` leaves them out.
 - A recording processed together with a video stitched from it and named after it (`VID_..._00_001.mp4`, maybe
   with a suffix such as ` (1)`), would be uploaded twice. Both files get a
@@ -212,8 +219,8 @@ extension, counted before processing: including those that fail, and those that 
 `skipped_file_count`, `skipped_files` with the name, category, reason code and extension of each unsupported file,
 and `warnings`: one entry for each warning about a file that was still geotagged, with its `filename`, `type`,
 `message` and `vars` (such as the durations of a `MapillaryGPXAlignmentWarning`, the `file_time` and
-`capture_time` of a `MapillaryFileTimeWarning`, the two files of a `MapillaryInsta360StitchedVideoWarning`, or the
-times of a `MapillaryGPXIgnoredWarning`, see
+`capture_time` of a `MapillaryFileTimeWarning`, the two files of a `MapillaryInsta360StitchedVideoWarning`, the
+format of a `MapillaryInsta360UntestedWarning`, or the times of a `MapillaryGPXIgnoredWarning`, see
 [Geotag sources](#geotag-sources)). An unsupported file named on the
 command line is always reported. Only `process` and `process_and_upload` list warnings. The report is written before
 processing starts, and again with the warnings once geotagging has run. It holds absolute file names, so treat it

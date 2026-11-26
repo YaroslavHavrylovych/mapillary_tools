@@ -51,27 +51,29 @@ class Insta360Format:
         """
         >>> Insta360Format("Insta360 X3", 3840, True).describe()
         'Insta360 X3 8K timelapse'
+        >>> Insta360Format("Insta360 One2", 2880, False).describe()
+        'Insta360 ONE X2 5.7K video'
         >>> Insta360Format("Insta360 X4", 2000, False).describe()
         'Insta360 X4 video with 2000x2000 lenses'
         """
-        name = SUPPORTED_FORMATS.get(self)
-        if name is not None:
-            return name
+        model = _MODEL_NAMES.get(self.model, self.model)
         kind = "timelapse" if self.timelapse else "video"
         resolution = _RESOLUTIONS.get(self.lens_size)
         if resolution is None:
-            return f"{self.model} {kind} with {self.lens_size}x{self.lens_size} lenses"
-        return f"{self.model} {resolution} {kind}"
+            return f"{model} {kind} with {self.lens_size}x{self.lens_size} lenses"
+        return f"{model} {resolution} {kind}"
 
 
 _RESOLUTIONS = {2880: "5.7K", 3840: "8K"}
 
-SUPPORTED_FORMATS: dict[Insta360Format, str] = {
-    Insta360Format("Insta360 X3", 2880, False): "Insta360 X3 5.7K video",
-    Insta360Format("Insta360 X3", 3840, True): "Insta360 X3 8K timelapse",
-    Insta360Format("Insta360 X5", 3840, True): "Insta360 X5 8K timelapse",
-    Insta360Format("Insta360 One2", 2880, True): "Insta360 ONE X2 5.7K timelapse",
-}
+_MODEL_NAMES = {"Insta360 One2": "Insta360 ONE X2"}
+
+VERIFIED_FORMATS: tuple[Insta360Format, ...] = (
+    Insta360Format("Insta360 X3", 2880, False),
+    Insta360Format("Insta360 X3", 3840, True),
+    Insta360Format("Insta360 X5", 3840, True),
+    Insta360Format("Insta360 One2", 2880, True),
+)
 
 VERIFIED_OFFSET_STATES: dict[str, frozenset[int]] = {
     "Insta360 X3": frozenset({0, 6}),
@@ -84,6 +86,8 @@ VERIFIED_CALIBRATIONS: dict[str, insta360_parser.CalibrationFormat] = {
     "Insta360 X5": insta360_parser.CalibrationFormat(3, 40, 113, (10752, 5376)),
     "Insta360 One2": insta360_parser.CalibrationFormat(1, 16, 2323, (6080, 3040)),
 }
+
+_V1_LENS_TYPES = frozenset({2323})
 
 _ACCESSORIES = {
     1: "lens guards",
@@ -125,6 +129,46 @@ class Insta360Recording:
     format: Insta360Format
     serial: str | None
     points: list[telemetry.GPSPoint]
+    untested: exceptions.MapillaryInsta360UntestedWarning | None = None
+
+
+def stitching_reads(calibration: insta360_parser.CalibrationFormat) -> bool:
+    """
+    Whether the stitching reads a lens calibration: a readable v3 or v6, or a
+    readable v1 of a lens type that it has a profile of
+
+    >>> stitching_reads(insta360_parser.CalibrationFormat(6, 56, 120, (11904, 5952)))
+    True
+    >>> stitching_reads(insta360_parser.CalibrationFormat(1, 16, 2887, (6080, 3040)))
+    False
+    >>> stitching_reads(insta360_parser.CalibrationFormat(3, 41))
+    False
+    """
+    if calibration.lens_type is None:
+        return False
+    if calibration.version == 1:
+        return calibration.lens_type in _V1_LENS_TYPES
+    return calibration.version in (3, 6)
+
+
+def untested_warning(
+    recording_format: Insta360Format,
+    calibration: insta360_parser.CalibrationFormat | None = None,
+) -> exceptions.MapillaryInsta360UntestedWarning:
+    """
+    The warning of a recording whose format, or lens calibration if given, is
+    not verified
+    """
+    subject = recording_format.describe()
+    if calibration is not None:
+        subject += f" with {calibration.describe()}"
+    tested = ", ".join(verified.describe() for verified in VERIFIED_FORMATS)
+    return exceptions.MapillaryInsta360UntestedWarning(
+        f"{subject} is not tested yet with Mapillary's stitching: it is uploaded and stitched like the tested recordings, so the stitching may be off. Upload it to help test it. Tested: {tested}",
+        recording_format=recording_format.describe(),
+        format_tested=recording_format in VERIFIED_FORMATS,
+        calibration=None if calibration is None else calibration.describe(),
+    )
 
 
 def second_lens_path(path: Path) -> Path | None:
@@ -160,7 +204,7 @@ def first_lens_path(path: Path) -> Path | None:
 def read_recording(path: Path) -> Insta360Recording:
     """
     Read the recording whose metadata is in the file at the path, raising
-    MapillaryUnsupportedInsta360Error if its format is not supported
+    MapillaryUnsupportedInsta360Error if Mapillary cannot stitch it
     """
     try:
         with path.open("rb") as fp:
@@ -177,7 +221,7 @@ def read_recording(path: Path) -> Insta360Recording:
         second = second_lens_path(path)
         if second is None or not second.is_file():
             raise exceptions.MapillaryInsta360Error(
-                f"The file of the second lens of {path.name} is missing: keep the _00_ and _10_ files of a recording together"
+                f"The file of the second lens of {path.name} is missing: keep the _00_ and _10_ files of a recording together. Recordings of one lens are not supported"
             )
         second_sizes, _ = _read_video_tracks(second)
         if len(second_sizes) != 1 or second_sizes[0] != lens_sizes[0]:
@@ -203,34 +247,30 @@ def read_recording(path: Path) -> Insta360Recording:
         lens_size=width,
         timelapse=_TIMELAPSE_FACTOR <= factor,
     )
-    if recording_format not in SUPPORTED_FORMATS:
-        supported = ", ".join(SUPPORTED_FORMATS.values())
+    calibration = metadata.calibration
+    if calibration is None or not stitching_reads(calibration):
+        found = calibration.describe() if calibration else "no lens calibration"
         raise exceptions.MapillaryUnsupportedInsta360Error(
-            f"{recording_format.describe()} is not supported (supported: {supported})"
+            f"{recording_format.describe()} with {found} is not supported, as Mapillary's stitching does not read it"
         )
 
     if metadata.offset_state not in VERIFIED_OFFSET_STATES.get(
-        metadata.model, frozenset()
+        metadata.model, frozenset({0})
     ):
         raise exceptions.MapillaryUnsupportedInsta360Error(
             f"{recording_format.describe()} recorded with {describe_accessory(metadata.offset_state)} is not supported, as the camera calibrated the lenses for it"
         )
 
-    expected = VERIFIED_CALIBRATIONS.get(metadata.model)
-    if expected is None or metadata.calibration != expected:
-        found = (
-            metadata.calibration.describe()
-            if metadata.calibration
-            else "no lens calibration"
-        )
-        verified = expected.describe() if expected else "none"
-        raise exceptions.MapillaryUnsupportedInsta360Error(
-            f"{recording_format.describe()} with {found} is not supported (verified: {verified}), as its firmware or lenses differ from those verified"
-        )
-
     if len(metadata.gps) < 2:
         raise exceptions.MapillaryVideoGPSNotFoundError(
             "No GPS track found: record with the camera connected to the Insta360 app or a GPS remote"
+        )
+
+    calibration_verified = calibration == VERIFIED_CALIBRATIONS.get(metadata.model)
+    untested = None
+    if recording_format not in VERIFIED_FORMATS or not calibration_verified:
+        untested = untested_warning(
+            recording_format, None if calibration_verified else calibration
         )
 
     return Insta360Recording(
@@ -243,6 +283,7 @@ def read_recording(path: Path) -> Insta360Recording:
             factor=factor,
             video_duration=video_duration,
         ),
+        untested=untested,
     )
 
 
@@ -287,7 +328,7 @@ def describe_recordings(paths: T.Sequence[Path]) -> list[types.MetadataOrError]:
 
 
 def _describe_recording(recording: Insta360Recording) -> types.VideoMetadata:
-    return types.VideoMetadata(
+    metadata = types.VideoMetadata(
         filename=recording.paths[0],
         filetype=types.FileType.INSTA360,
         points=T.cast(T.List[geo.Point], recording.points),
@@ -296,6 +337,10 @@ def _describe_recording(recording: Insta360Recording) -> types.VideoMetadata:
         filesize=sum(utils.get_file_size(path) for path in recording.paths),
         camera_uuid=utils.sanitize_serial(recording.serial),
     )
+    if recording.untested is not None:
+        LOG.warning("%s: %s", metadata.filename, recording.untested)
+        metadata.warnings.append(recording.untested)
+    return metadata
 
 
 def is_stitched_from(video: Path, recording: Path) -> bool:
