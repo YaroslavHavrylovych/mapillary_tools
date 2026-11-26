@@ -34,8 +34,10 @@ _FIELD_START_MS = 36
 _FIELD_OFFSET_STATE = 68
 _FIELD_CALIBRATION_V1 = 5
 _FIELD_CALIBRATION_V3 = 54
+_FIELD_CALIBRATION_V6 = 111
 _V1_VALUES_PER_LENS = 6
 _V3_VALUES_PER_LENS = 19
+_V6_VALUES_PER_LENS = 27
 
 ProtobufValue = T.Union[int, float, bytes]
 
@@ -319,13 +321,17 @@ def parse_calibration_format(
 ) -> CalibrationFormat | None:
     """
     The format of the lens calibration that stitching reads: v3 if the camera
-    records it, else v1, or None if it records neither
+    records it, else v6, else v1, or None if it records none of them
     """
-    text = _text(fields, _FIELD_CALIBRATION_V3)
-    if text:
-        version = 3
-        size = 1 + 2 * _V3_VALUES_PER_LENS + 1
-        lens_ends = [1 + _V3_VALUES_PER_LENS, 1 + 2 * _V3_VALUES_PER_LENS]
+    for version, field, values_per_lens in [
+        (3, _FIELD_CALIBRATION_V3, _V3_VALUES_PER_LENS),
+        (6, _FIELD_CALIBRATION_V6, _V6_VALUES_PER_LENS),
+    ]:
+        text = _text(fields, field)
+        if text:
+            size = 1 + 2 * values_per_lens + 1
+            lens_ends = [1 + values_per_lens, 1 + 2 * values_per_lens]
+            break
     else:
         text = _text(fields, _FIELD_CALIBRATION_V1)
         if not text:

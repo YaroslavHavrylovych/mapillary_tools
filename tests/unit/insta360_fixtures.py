@@ -52,6 +52,20 @@ def v3_calibration(lens_type: int, frame: tuple[int, int]) -> tuple[int, str]:
     return 54, "_".join(["2", *(_number(v) for v in values), "197632"])
 
 
+def v6_calibration(lens_type: int, frame: tuple[int, int]) -> tuple[int, str]:
+    """
+    The v6 lens calibration (protobuf field 111) of a camera, as text
+    """
+    width, height = frame
+    values: list[float] = []
+    for cx in (width / 4, width * 3 / 4):
+        values += [2.0, 4300.0, 4300.0, cx, height / 2, 0.1, -0.1, 90.0]
+        values += [0.0, 0.0, 0.0, 0.2, 1.3, 0.5, -5.5, 0.0, -0.0003, -0.0003]
+        values += [0.002, 0.01, -0.001, -0.003, -0.007, -0.02]
+        values += [width, height, lens_type]
+    return 111, "_".join(["2", *(_number(v) for v in values), "394240"])
+
+
 def v1_calibration(lens_type: int, frame: tuple[int, int]) -> tuple[int, str]:
     """
     The v1 lens calibration (protobuf field 5) of a camera, as text

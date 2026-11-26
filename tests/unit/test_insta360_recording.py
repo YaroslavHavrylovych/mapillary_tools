@@ -18,6 +18,7 @@ from .insta360_fixtures import (
     START_TIME,
     v1_calibration,
     v3_calibration,
+    v6_calibration,
     X3_TIMELAPSE,
     X3_VIDEO,
     X5_TIMELAPSE,
@@ -363,6 +364,12 @@ def test_verified_accessory_states(tmp_path: Path, recording: Recording):
                 X3_TIMELAPSE, calibration=(54, CALIBRATIONS["Insta360 X3"][1] + "_0.1")
             ),
             "an unreadable v3 lens calibration of 41 values",
+        ),
+        (
+            dataclasses.replace(
+                X5_TIMELAPSE, calibration=v6_calibration(113, (10752, 5376))
+            ),
+            "a v6 lens calibration of lens type 113 for 10752x5376",
         ),
         (
             dataclasses.replace(X5_TIMELAPSE, without_calibration=True),
